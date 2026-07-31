@@ -27,6 +27,20 @@ Same part, same printer, same profile, through `oneline`:
 Four runs for a 77-layer part. The nozzle draws 13.6 metres of continuous
 plastic, climbing through the layers, and lifts four times in three hours.
 
+**It also all but eliminates stringing, and that is the more general claim.**
+Stringing happens *during travel* — molten plastic oozes while the nozzle
+crosses air. Retraction exists to fight it, and people spend hours tuning
+retraction distance and speed to manage the symptom. There is nothing here to
+tune: 660 m of travel became 92 mm and 22,392 retractions became 4, so the
+opportunity to string is gone rather than suppressed. No retractions also means
+no filament grinding at the extruder gear and no repeated pull-back of melt into
+the heatbreak, which is where heat creep and clogs come from.
+
+Be clear about which claims are which. The **speed** gain is geometry-dependent:
+large on perimeter-heavy parts like this one, small on a chunky part whose time
+goes into long infill strokes. The **blobs and the stringing** are eliminated by
+construction, on anything.
+
 There is also a surface effect. Contour-parallel paths are iso-contours of the
 distance field — the same construction as hopper growth in a bismuth crystal —
 so faces come out with a nested, damascus-steel figure instead of the parallel
@@ -90,8 +104,13 @@ This is not a general-purpose slicer and it is not trying to be. It does one
 thing. Specifically it has:
 
 * **no supports** — anything with real overhangs will fail
-* **no sparse infill** — it fills solid with contours. Fine if you already print
-  all-perimeter (`wall_loops` high); wasteful otherwise
+* sparse infill is **concentric only**. `--walls N --infill S` puts N wall loops
+  at bead spacing and then fills the interior at spacing S, all in the same
+  spanning tree, so infill is not a separate stage to travel to — the layer is
+  still one line. Measured: hops between infill rings are exactly S long
+  (a short bridge landing on the ring below), 4–14 per layer, and they act as
+  radial spokes cross-bracing the rings. But concentric is weaker than gyroid
+  or grid for isotropic loads, and those patterns are not implemented
 * **no variable bead width.** Fixed spacing cannot tile a wall whose width is
   not a multiple of the bead, so a thin void can run down the middle of a wall.
   This is the real limitation. Slicers solve it with

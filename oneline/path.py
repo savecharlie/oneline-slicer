@@ -177,7 +177,44 @@ def brim_rings(region, w, loops):
     return out
 
 
-def fill(region, w, brim=0, start=None):
+def sparse_rings(region, w, wall_loops, spacing, max_levels=400):
+    """Wall loops at bead spacing, then the interior at infill spacing.
+
+    Both come out as ordinary contours, so the same spanning tree walks walls
+    and infill as one object -- there is no separate "infill stage" to travel
+    to. Level numbering continues through, so the emitter still knows which
+    contour is the visible outer wall.
+    """
+    out = []
+    for i in range(wall_loops):
+        d = (i + 0.5) * w
+        shrunk = region.buffer(-d, join_style=2, mitre_limit=2.0)
+        if shrunk.is_empty:
+            return out
+        polys = [shrunk] if isinstance(shrunk, Polygon) else list(shrunk.geoms)
+        for poly in polys:
+            for coords in [poly.exterior] + list(poly.interiors):
+                r = np.asarray(coords.coords, float)
+                if len(r) > 3:
+                    out.append((i, r))
+    base = wall_loops * w
+    for k in range(max_levels):
+        d = base + (k + 0.5) * spacing
+        shrunk = region.buffer(-d, join_style=2, mitre_limit=2.0)
+        if shrunk.is_empty:
+            break
+        polys = [shrunk] if isinstance(shrunk, Polygon) else list(shrunk.geoms)
+        for poly in polys:
+            if poly.area < spacing * spacing * 0.25:
+                continue
+            for coords in [poly.exterior] + list(poly.interiors):
+                r = np.asarray(coords.coords, float)
+                if len(r) > 3:
+                    out.append((wall_loops + k, r))
+    return out
+
+
+def fill(region, w, brim=0, start=None, wall_loops=None, infill_spacing=None):
     """One continuous path per connected component of `region`.
 
     With `brim`, the whole layer is filled as ONE path where the brim allows:
@@ -194,7 +231,9 @@ def fill(region, w, brim=0, start=None):
     polys = [region] if isinstance(region, Polygon) else list(region.geoms)
     paths = []
     for poly in polys:
-        r = chain(rings_of(poly, w), w, start)
+        rs = (sparse_rings(poly, w, wall_loops, infill_spacing)
+              if wall_loops and infill_spacing else rings_of(poly, w))
+        r = chain(rs, w, start)
         start = None      # only the first component honours the hand-off
         if r is not None and len(r[0]) > 1:
             paths.append(r)

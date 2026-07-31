@@ -82,7 +82,8 @@ def _e_per_mm(width, layer, machine):
 
 
 def emit(mesh, machine, preamble=(), width=None, brim=0, pause_layers=(),
-         connect=True, support=None, support_flow=SUPPORT_FLOW):
+         connect=True, support=None, support_flow=SUPPORT_FLOW,
+         wall_loops=None, infill_spacing=None):
     s = machine.s
     layer = s["layer_height"]
     w = width or s["outer_width"]
@@ -108,7 +109,8 @@ def emit(mesh, machine, preamble=(), width=None, brim=0, pause_layers=(),
         if reg is None or reg.is_empty:
             continue
         paths = P.fill(reg, w, brim=brim if li == 0 else 0,
-                       start=last if (connect and li > 0) else None)
+                       start=last if (connect and li > 0) else None,
+                       wall_loops=wall_loops, infill_spacing=infill_spacing)
         if not paths:
             continue
         feed = f_first if li == 0 else f_out

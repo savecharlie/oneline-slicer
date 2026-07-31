@@ -15,6 +15,10 @@ def main(argv=None):
     ap.add_argument("--width", type=float, default=None,
                     help="extrusion width (default: the reference's outer wall)")
     ap.add_argument("--brim", type=int, default=0, help="brim loops (default 0)")
+    ap.add_argument("--walls", type=int, default=None,
+                    help="wall loops before infill starts (default: solid)")
+    ap.add_argument("--infill", type=float, default=None,
+                    help="concentric infill spacing in mm, e.g. 3.0")
     ap.add_argument("--support", default=None,
                     help="a second mesh holding the supports; printed as its own "
                          "threaded line, never joined to the part")
@@ -45,7 +49,8 @@ def main(argv=None):
 
     pauses = tuple(int(x) for x in a.pause.split(",") if x.strip())
     text, st = emit(m, machine, preamble=pre, width=a.width, brim=a.brim,
-                    pause_layers=pauses, connect=not a.no_connect, support=sup)
+                    pause_layers=pauses, connect=not a.no_connect, support=sup,
+                    wall_loops=a.walls, infill_spacing=a.infill)
     open(a.output, "w").write(text)
 
     vol = st["filament_mm"] * 3.14159 * (machine.s["filament_diameter"] / 2) ** 2
