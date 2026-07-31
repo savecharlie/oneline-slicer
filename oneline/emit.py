@@ -1,0 +1,118 @@
+"""Turn continuous paths into gcode for a machine we learned from its own output.
+
+Every rule in here was paid for by a failed print. In order:
+
+  * NOTHING is declared before the first layer marker. Re-issuing M83/G21/G90 --
+    all of which the header already set -- silently killed extrusion on a Bambu
+    A1 while leaving motion perfect, five prints in a row. The header is a
+    contract about machine state; re-asserting a term of it is a second,
+    unverified claim.
+  * The z offset is applied to every Z. Nozzle gap equal to bead height means no
+    squish, no bond, and thirty layers drawn in mid-air.
+  * The travel goes XY first, THEN Z, and each layer opens with whatever
+    scaffolding this machine's own gcode opens a layer with.
+  * Layers hand off to each other. A tree walk returns to its root, so the next
+    layer can be entered at the vertex nearest where the last one finished and
+    climbed into while still extruding -- vase mode's trick, on arbitrary
+    geometry. Measured hand-off gap on a real part: median 0.000 mm.
+"""
+import numpy as np
+
+from . import path as P
+from .machine import render_preamble
+
+MAX_CONNECT = 3.0        # beyond this it is not a hand-off, it is a travel
+
+
+def _e_per_mm(width, layer, machine):
+    area = np.pi * (machine.s["filament_diameter"] / 2) ** 2
+    return width * layer * machine.s["flow"] / area
+
+
+def emit(mesh, machine, preamble=(), width=None, brim=0, pause_layers=(),
+         connect=True):
+    s = machine.s
+    layer = s["layer_height"]
+    w = width or s["outer_width"]
+    epm = _e_per_mm(w, layer, machine)
+    zoff = s["z_offset"]
+    f_out = int(s["outer_speed"] * 60)
+    f_in = int(s["inner_speed"] * 60)
+    f_first = int(s["first_speed"] * 60)
+    f_travel = int(s["travel_speed"] * 60)
+    retract, hop = s["retract"], s["z_hop"]
+
+    lo, hi = mesh.bounds[0], mesh.bounds[1]
+    nlayers = int(np.floor((hi[2] - lo[2]) / layer))
+    g = [f"; oneline -- continuous toolpath, {nlayers} layers"]
+    total_e = 0.0
+    npaths = ntravel = nconnect = 0
+    last = None
+
+    for li in range(nlayers):
+        z = lo[2] + (li + 1) * layer
+        reg = P.layer_region(mesh, z - layer * 0.5)
+        if reg is None or reg.is_empty:
+            continue
+        paths = P.fill(reg, w, brim=brim if li == 0 else 0,
+                       start=last if (connect and li > 0) else None)
+        if not paths:
+            continue
+        feed = f_first if li == 0 else f_out
+        if preamble:
+            g += render_preamble(preamble, li + 1, nlayers, z - lo[2], layer)
+        else:
+            g += ["; CHANGE_LAYER", f"; Z_HEIGHT: {z - lo[2]:.2f}",
+                  f"; LAYER_HEIGHT: {layer}"]
+        if (li + 1) in pause_layers:
+            g += [f"; PAUSE -- layer {li+1}, z {z - lo[2]:.2f}", s["pause_gcode"]]
+
+        for p in paths:
+            pts, lev = p if isinstance(p, tuple) else (p, None)
+            q = pts
+            gap = None if last is None else float(np.hypot(*(q[0] - last)))
+            if connect and gap is not None and gap <= MAX_CONNECT:
+                d3 = float(np.hypot(gap, layer))
+                g.append(f"; hand-off {gap:.2f} mm")
+                g.append(f"G1 X{q[0,0]:.3f} Y{q[0,1]:.3f} Z{z + zoff:.3f} "
+                         f"E{d3 * epm:.5f} F{feed}")
+                nconnect += 1
+            else:
+                g.append(f"G1 E-{retract:.3f} F1800")
+                g.append(f"G1 X{q[0,0]:.3f} Y{q[0,1]:.3f} F{f_travel}")
+                g.append(f"G1 Z{z + zoff + hop:.3f}")
+                g.append(f"G1 Z{z + zoff:.3f}")
+                g.append(f"G1 E{retract:.3f} F1800")
+                ntravel += 1
+
+            seg = np.linalg.norm(np.diff(q, axis=0), axis=1)
+            if li == 0 or lev is None:
+                feeds = np.full(len(q) - 1, feed)
+            else:
+                feeds = np.where(lev[1:] >= 1, f_in, f_out)
+            cur_f, carry = None, 0.0
+            for (x, y), d, fr in zip(q[1:], seg, feeds):
+                carry += d
+                if carry * epm < 1e-5:
+                    continue
+                e = carry * epm
+                carry = 0.0
+                total_e += e
+                g.append(f"G1 X{x:.3f} Y{y:.3f} E{e:.5f}"
+                         + (f" F{int(fr)}" if fr != cur_f else ""))
+                cur_f = fr
+            npaths += 1
+            last = q[-1]
+
+    g.append(f"G1 E-{retract:.3f} F1800")
+    out = "\n".join(machine.header + g + machine.footer)
+    return out, {"layers": nlayers, "paths": npaths, "travels": ntravel,
+                 "handoffs": nconnect, "filament_mm": total_e}
+
+
+def centre_on_bed(mesh, x=128.0, y=128.0):
+    """Move the mesh so it sits at (x, y) and rests on z=0."""
+    lo, hi = mesh.bounds
+    ctr = (lo + hi) / 2
+    mesh.apply_translation([x - ctr[0], y - ctr[1], -lo[2]])
+    return mesh

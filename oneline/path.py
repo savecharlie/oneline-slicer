@@ -1,0 +1,255 @@
+#!/usr/bin/env python3
+"""Continuous-toolpath fill: one unbroken line per region.
+
+Ivy, Jul 31 2026: "can you write code that prints this in as close to 1 line as
+possible?" -- the same day we measured that this part's blobs are 1808 ISOLATED
+short extrusions, each one a start, a stop and a travel. So the fix is a path
+with nothing to restart.
+
+Method: Connected Fermat Spirals (Zhao et al., SIGGRAPH 2016). The paper's own
+construction is iso-contours of the Euclidean distance transform, rerouted. An
+iso-contour at distance d IS `region.buffer(-d)` -- the paper uses Clipper for
+exactly this -- so the contours come out of shapely directly, no raster needed.
+
+The Fermat property (start AND end on the outer boundary) falls out of ordering
+the nested rings 1,3,5,... inward then ...,6,4,2 outward. On this part most walls
+are thin enough for two levels, where that degenerates to the obvious thing: out
+along one side, U-turn, back along the other.
+"""
+import numpy as np
+from shapely.geometry import Polygon, MultiPolygon, LineString
+from shapely.ops import unary_union
+
+
+def rings_of(region, w, max_levels=64):
+    """Iso-contours of `region` spaced by `w`, as (level, ring) closed arrays.
+
+    Level i sits at depth (i + 0.5) * w, which is the paper's
+    d(boundary, c_i) = (i - 0.5)w with i starting at 1: the first bead's
+    CENTRELINE is half a width inside the boundary, not on it.
+    """
+    out = []
+    for i in range(max_levels):
+        d = (i + 0.5) * w
+        shrunk = region.buffer(-d, join_style=2, mitre_limit=2.0)
+        if shrunk.is_empty:
+            break
+        polys = [shrunk] if isinstance(shrunk, Polygon) else list(shrunk.geoms)
+        for poly in polys:
+            if poly.is_empty or poly.area < (w * w):
+                continue
+            for coords in [poly.exterior] + list(poly.interiors):
+                r = np.asarray(coords.coords, float)
+                if len(r) > 3:
+                    out.append((i, r))
+    return out
+
+
+def _roll_to(ring, pt):
+    """Reopen a closed ring so it starts (and ends) at the vertex nearest pt."""
+    r = ring[:-1] if np.allclose(ring[0], ring[-1]) else ring
+    k = int(np.argmin(((r - pt) ** 2).sum(1)))
+    r = np.roll(r, -k, axis=0)
+    return np.vstack([r, r[:1]])          # close it again
+
+
+def chain(rings, w=0.6, start=None):
+    """Join every ring into ONE polyline via the SPIRAL-CONTOUR TREE.
+
+    Nearest-neighbour chaining is wrong and the picture says so: it hops between
+    wall-islands along straight chords that cross the open corridors, i.e. it
+    extrudes through air. Continuous, and garbage.
+
+    The paper connects contours along a tree instead. A ring at level i is a
+    child of the ring at level i-1 it sits inside, so a hop is always one bead
+    width and always inside material. Each ring is a CLOSED loop, so walking it
+    returns to where it started -- which means a whole subtree starts and ends
+    at the same point and can be spliced into its parent's walk without
+    retracing anything. That adjacency is what the Fermat rerouting exists to
+    buy; closed rings give it for free.
+    """
+    if not rings:
+        return None
+    from scipy.spatial import cKDTree
+    trees = [cKDTree(r) for _, r in rings]
+
+    def nearest(a, b):
+        """(distance, index in ring a, index in ring b) of the closest pair."""
+        d, j = trees[b].query(rings[a][1])
+        i = int(np.argmin(d))
+        return float(d[i]), i, int(j[i])
+
+    # A REAL SPANNING TREE, grown outward from the root -- not a parent lookup.
+    # Picking each ring's parent independently does not give a tree: a ring can
+    # be parented into a branch the root never reaches, and the walk then never
+    # visits it. That silently DROPPED 35 of 104 rings on the web layer -- a
+    # third of the layer simply not printed, and nothing about the path looked
+    # wrong. Prim's algorithm instead grows one connected tree, so every ring is
+    # reached exactly once by construction.
+    #
+    # Edge weight is the gap between two rings, plus a penalty when they are not
+    # on consecutive levels -- the paper's spiral-contour tree weights encode
+    # exactly this preference, because a hop between adjacent levels is one bead
+    # and always lies in material.
+    root = max(range(len(rings)), key=lambda k: len(rings[k][1]))
+    n = len(rings)
+    best = {}                      # unattached ring -> (weight, parent, entry pt)
+    kids = {}
+
+    def relax(a):
+        for b in range(n):
+            if b in seen:
+                continue
+            d, i, _ = nearest(b, a)       # i indexes ring b -- the entry vertex
+            wgt = d + (0.0 if abs(rings[a][0] - rings[b][0]) == 1 else 2.0 * w_hint)
+            if b not in best or wgt < best[b][0]:
+                best[b] = (wgt, a, rings[b][1][i])
+
+    w_hint = w
+    seen = {root}
+    relax(root)
+    while len(seen) < n:
+        b = min(best, key=lambda k: best[k][0])
+        _, parent, entry = best.pop(b)
+        kids.setdefault(parent, []).append((b, entry))
+        seen.add(b)
+        relax(b)
+    roots = [root]
+
+    def walk(k, entry):
+        """Returns (points, level-per-point).
+
+        The level travels with the path so the gcode can pick a feedrate per
+        contour: only the OUTERMOST contour is a visible surface and needs the
+        slow outer-wall speed. Running all 787 m of the disc at 40 mm/s -- the
+        speed Ivy reserves for outer walls -- would have made the continuous
+        path print SLOWER than Orca despite deleting 658 m of travel.
+        """
+        ring = _roll_to(rings[k][1], entry)
+        lvl = rings[k][0]
+        tree = cKDTree(ring)
+        splices = [(int(tree.query(q)[1]), c, q) for c, q in kids.get(k, [])]
+        pieces, levels, at = [], [], 0
+        for i, c, q in sorted(splices):       # in the order the parent meets them
+            pieces.append(ring[at:i + 1])
+            levels.append(np.full(len(pieces[-1]), lvl))
+            p2, l2 = walk(c, q)
+            pieces.append(p2)
+            levels.append(l2)
+            at = i
+        pieces.append(ring[at:])
+        levels.append(np.full(len(pieces[-1]), lvl))
+        return np.vstack(pieces), np.concatenate(levels)
+
+    pts, lv = [], []
+    for k in roots:
+        a, b = walk(k, start if start is not None and not pts
+                    else rings[k][1][0])
+        pts.append(a)
+        lv.append(b)
+    if not pts:
+        return None
+    return np.vstack(pts), np.concatenate(lv)
+
+
+def brim_rings(region, w, loops):
+    """Loops OUTSIDE the part, for the first layer.
+
+    Levels count backwards (-1, -2, ...) so the outermost brim loop is still
+    exactly one level from the part's own level 0 -- the spanning tree then
+    treats brim and part as consecutive contours and joins them with a
+    one-bead hop, which is what makes the brim part of the same single line
+    instead of a separate object with its own start and stop.
+
+    Brim loops MERGE as they grow outward, so islands that start separate end
+    up sharing a brim and therefore sharing a path. On this coupon that is not
+    cosmetic: the first layer is several free-standing wall islands, a couple
+    of them ~6 mm across, and nothing else holds them to the plate.
+    """
+    out = []
+    for i in range(loops):
+        grown = region.buffer((i + 0.5) * w, join_style=2, mitre_limit=2.0)
+        polys = [grown] if isinstance(grown, Polygon) else list(grown.geoms)
+        for poly in polys:
+            r = np.asarray(poly.exterior.coords, float)
+            if len(r) > 3:
+                out.append((-(i + 1), r))
+    return out
+
+
+def fill(region, w, brim=0, start=None):
+    """One continuous path per connected component of `region`.
+
+    With `brim`, the whole layer is filled as ONE path where the brim allows:
+    the brim loops merge over the gaps between islands, so the tree can reach
+    every island through the brim without ever crossing open air.
+    """
+    if brim:
+        rings = brim_rings(region, w, brim)
+        polys = [region] if isinstance(region, Polygon) else list(region.geoms)
+        for poly in polys:
+            rings += rings_of(poly, w)
+        r = chain(rings, w, start)
+        return [r] if r is not None and len(r[0]) > 1 else []
+    polys = [region] if isinstance(region, Polygon) else list(region.geoms)
+    paths = []
+    for poly in polys:
+        r = chain(rings_of(poly, w), w, start)
+        start = None      # only the first component honours the hand-off
+        if r is not None and len(r[0]) > 1:
+            paths.append(r)
+    return paths
+
+
+def layer_region(mesh, z):
+    """The solid cross-section of `mesh` at height z, in the MESH's own XY.
+
+    `to_2D()` with no argument picks its own plane frame, and it picks a
+    DIFFERENT one per layer: sections of this coupon came back offset by
+    -19.47, -20.61, -19.71 and -19.00 in x at four heights. Self-consistent
+    within a layer -- which is why every fill and coverage number was still
+    valid -- but as gcode it would have stacked the layers up to 1.6 mm out of
+    register with each other. Hand it an explicit transform that just drops z
+    and the frame is the mesh's own.
+    """
+    sec = mesh.section(plane_origin=[0, 0, z], plane_normal=[0, 0, 1])
+    if sec is None:
+        return None
+    T = np.eye(4)
+    T[2, 3] = -z
+    pl, _ = sec.to_planar(to_2D=T, check=False)
+    g = unary_union(list(pl.polygons_full))
+    return None if g.is_empty else g
+
+
+def _pts(p):
+    """fill() yields (points, levels); accept either that or bare points."""
+    return p[0] if isinstance(p, tuple) else p
+
+
+def stats(paths):
+    n = len(paths)
+    length = sum(np.linalg.norm(np.diff(_pts(p), axis=0), axis=1).sum()
+                 for p in paths)
+    return n, length
+
+
+def verify(paths, region, w):
+    """Does the path ever leave the material? That is the whole question.
+
+    A long hop is the tell: every legitimate move is either along a contour or
+    one bead across to the next one, so anything past ~2w is a chord through a
+    corridor. Checked geometrically too, because a short hop can still cut a
+    corner across a concave notch.
+    """
+    worst, outside, nlong = 0.0, 0.0, 0
+    for p in paths:
+        p = _pts(p)
+        seg = np.linalg.norm(np.diff(p, axis=0), axis=1)
+        worst = max(worst, seg.max())
+        nlong += int((seg > 2.5 * w).sum())
+        for a, b in zip(p[:-1][seg > 1e-9], p[1:][seg > 1e-9]):
+            s = LineString([a, b])
+            if not region.covers(s):
+                outside += s.length - s.intersection(region).length
+    return worst, nlong, outside

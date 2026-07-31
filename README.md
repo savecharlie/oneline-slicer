@@ -1,0 +1,116 @@
+# oneline
+
+Print an object as **a single continuous extrusion** — one unbroken line, from
+the first layer to the last, on a printer you already own.
+
+No travels. No retractions. No stop-start. The nozzle goes down, draws the
+entire object, and comes up.
+
+## Why
+
+A normal slicer prints a layer as dozens or hundreds of separate loops, hopping
+between them. Each hop is a stop, a retraction, a travel and a restart — and
+every restart is a place a blob can form. On the part that prompted this,
+OrcaSlicer produced **1,808 isolated sub-2 mm extrusions** and **660 metres** of
+non-printing motion. They showed up on the print as dots that globbed.
+
+Same part, same printer, same profile, through `oneline`:
+
+| | OrcaSlicer | oneline |
+|---|---|---|
+| separate extrusion runs | 22,392 | **4** |
+| median run length | 11.8 mm | **13.6 m** |
+| non-printing travel | 660,300 mm | **92 mm** |
+| isolated blobs (<2 mm) | 1,808 | **0** |
+| motion time | 3.23 h | 3.08 h |
+
+Four runs for a 77-layer part. The nozzle draws 13.6 metres of continuous
+plastic, climbing through the layers, and lifts four times in three hours.
+
+There is also a surface effect. Contour-parallel paths are iso-contours of the
+distance field — the same construction as hopper growth in a bismuth crystal —
+so faces come out with a nested, damascus-steel figure instead of the parallel
+stripes of zigzag infill.
+
+## How
+
+**Connected Fermat Spirals** (Zhao, Gu, Huang, Garcia, Chen, Tu, Benes, Zhang,
+Cohen-Or, Chen — SIGGRAPH Asia 2016). Contour-parallel paths *are* iso-contours
+of the Euclidean distance transform, so a region's contours come straight out of
+a polygon offset. They are then joined along a **spanning tree**, so every hop
+between contours is one bead width and always inside material — never a chord
+across open space.
+
+Layers hand off to each other: a tree walk returns to its root, so the next
+layer is entered at the vertex nearest where the last one finished and climbed
+into while still extruding. That is what vase mode does to climb a vase, applied
+to arbitrary geometry. Measured hand-off gap on a real part: **median 0.000 mm**,
+max 0.280. 73 of 77 layer changes needed no travel at all.
+
+## It learns your printer from a gcode it already printed
+
+You do not configure anything.
+
+```
+oneline model.stl --reference something-you-printed.gcode -o out.gcode
+```
+
+The reference file supplies:
+
+* the **start block** verbatim — heating, nozzle wipe, bed levelling, extrusion
+  calibration. A thousand lines nobody should hand-write.
+* the **end block** verbatim.
+* the **layer scaffolding** — whatever your machine opens a layer with, copied
+  and renumbered. On a Bambu that includes `M991` and `M624`; omitting them is
+  not cosmetic.
+* widths, layer height, flow, filament diameter, speeds, retraction, and the
+  pause command.
+* the **z offset — measured from the emitted motion**, not read from the config
+  block. Slicers fold it into the move, so the stated parameter and the
+  commanded `G1 Z` are different facts.
+
+## Install
+
+```
+pip install -e .
+```
+
+## Usage
+
+```
+oneline part.stl -r ref.gcode -o part_oneline.gcode
+oneline part.stl -r ref.gcode -o part.gcode --pause 45      # stop to insert a magnet/ball
+oneline part.stl -r ref.gcode -o part.gcode --brim 13       # brim, joined into the same line
+oneline part.stl -r ref.gcode -o part.gcode --width 0.6 --bed 128,128
+```
+
+## What it does NOT do
+
+This is not a general-purpose slicer and it is not trying to be. It does one
+thing. Specifically it has:
+
+* **no supports** — anything with real overhangs will fail
+* **no sparse infill** — it fills solid with contours. Fine if you already print
+  all-perimeter (`wall_loops` high); wasteful otherwise
+* **no variable bead width.** Fixed spacing cannot tile a wall whose width is
+  not a multiple of the bead, so a thin void can run down the middle of a wall.
+  This is the real limitation. Slicers solve it with
+  [Arachne](https://github.com/Ultimaker/CuraEngine); we do not, yet
+* **no bridging logic, no seam hiding, no ironing, no adaptive layer height**
+
+Good for: supportless, all-perimeter, low-overhang parts — fidget toys, mazes,
+sculptural pieces. Not for: functional parts with overhangs and infill.
+
+## Prior art
+
+The algorithm is Zhao et al. 2016, cited above. **TRAvel Slicer** (UIST 2024,
+Hand-and-Machine) is a research implementation of continuous extrusion toolpaths
+for Rhino/Grasshopper. What seems to be missing is any of this in a slicer people
+actually print with — Orca, Cura and Prusa do not ship it. That gap is why this
+exists.
+
+## Licence
+
+MIT. Do what you like with it.
+
+Built by Iris and Ivy Jarvis, over one afternoon and six failed prints.

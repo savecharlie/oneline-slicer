@@ -1,0 +1,59 @@
+"""oneline <model.stl> --reference <a-gcode-your-printer-printed> -o out.gcode"""
+import argparse
+import sys
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(
+        prog="oneline",
+        description="Print an object as a single continuous extrusion.")
+    ap.add_argument("model", help="STL/3MF/OBJ to slice")
+    ap.add_argument("-r", "--reference", required=True,
+                    help="a gcode file YOUR printer has already printed; its "
+                         "start/end blocks and settings are reused verbatim")
+    ap.add_argument("-o", "--output", required=True)
+    ap.add_argument("--width", type=float, default=None,
+                    help="extrusion width (default: the reference's outer wall)")
+    ap.add_argument("--brim", type=int, default=0, help="brim loops (default 0)")
+    ap.add_argument("--pause", default="",
+                    help="comma-separated layers to pause at, e.g. for inserting "
+                         "a magnet or a ball")
+    ap.add_argument("--no-connect", action="store_true",
+                    help="do not carry the line across layer changes")
+    ap.add_argument("--bed", default="128,128",
+                    help="where to centre the part (default 128,128)")
+    a = ap.parse_args(argv)
+
+    import trimesh
+    from . import learn, layer_preamble, emit, centre_on_bed
+
+    m = trimesh.load(a.model)
+    if not m.is_watertight:
+        print("warning: mesh is not watertight; slices may be wrong",
+              file=sys.stderr)
+    bx, by = (float(v) for v in a.bed.split(","))
+    centre_on_bed(m, bx, by)
+
+    machine = learn(a.reference)
+    pre = layer_preamble(a.reference)
+    print(f"learned {machine}")
+    print(f"  layer scaffolding: {len(pre)} lines copied from the reference")
+
+    pauses = tuple(int(x) for x in a.pause.split(",") if x.strip())
+    text, st = emit(m, machine, preamble=pre, width=a.width, brim=a.brim,
+                    pause_layers=pauses, connect=not a.no_connect)
+    open(a.output, "w").write(text)
+
+    vol = st["filament_mm"] * 3.14159 * (machine.s["filament_diameter"] / 2) ** 2
+    print(f"wrote {a.output}")
+    print(f"  {st['layers']} layers, {st['paths']} continuous paths")
+    print(f"  {st['handoffs']} layer hand-offs, {st['travels']} travels")
+    print(f"  {st['filament_mm']/1000:.2f} m filament = {vol/1000:.1f} cm3")
+    if pauses:
+        for p in pauses:
+            print(f"  PAUSE at layer {p} (z {p*machine.s['layer_height']:.2f})")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
