@@ -15,6 +15,9 @@ def main(argv=None):
     ap.add_argument("--width", type=float, default=None,
                     help="extrusion width (default: the reference's outer wall)")
     ap.add_argument("--brim", type=int, default=0, help="brim loops (default 0)")
+    ap.add_argument("--support", default=None,
+                    help="a second mesh holding the supports; printed as its own "
+                         "threaded line, never joined to the part")
     ap.add_argument("--pause", default="",
                     help="comma-separated layers to pause at, e.g. for inserting "
                          "a magnet or a ball")
@@ -31,8 +34,9 @@ def main(argv=None):
     if not m.is_watertight:
         print("warning: mesh is not watertight; slices may be wrong",
               file=sys.stderr)
+    sup = trimesh.load(a.support) if a.support else None
     bx, by = (float(v) for v in a.bed.split(","))
-    centre_on_bed(m, bx, by)
+    centre_on_bed(m, bx, by, also=([sup] if sup is not None else ()))
 
     machine = learn(a.reference)
     pre = layer_preamble(a.reference)
@@ -41,7 +45,7 @@ def main(argv=None):
 
     pauses = tuple(int(x) for x in a.pause.split(",") if x.strip())
     text, st = emit(m, machine, preamble=pre, width=a.width, brim=a.brim,
-                    pause_layers=pauses, connect=not a.no_connect)
+                    pause_layers=pauses, connect=not a.no_connect, support=sup)
     open(a.output, "w").write(text)
 
     vol = st["filament_mm"] * 3.14159 * (machine.s["filament_diameter"] / 2) ** 2
@@ -49,6 +53,10 @@ def main(argv=None):
     print(f"  {st['layers']} layers, {st['paths']} continuous paths")
     print(f"  {st['handoffs']} layer hand-offs, {st['travels']} travels")
     print(f"  {st['filament_mm']/1000:.2f} m filament = {vol/1000:.1f} cm3")
+    if st.get("support_islands"):
+        print(f"  support: {st['support_islands']} islands threaded into "
+              f"{st['support_threads']} connections "
+              f"(would have been {st['support_islands']} separate starts)")
     if pauses:
         for p in pauses:
             print(f"  PAUSE at layer {p} (z {p*machine.s['layer_height']:.2f})")
