@@ -188,13 +188,7 @@ def solid_fill(region, w, filler, z, layer_id, layer_h=0.28):
 
     sp = bead_spacing(w, layer_h)
     ang = _m.radians(45.0 if layer_id % 2 == 0 else 135.0)
-    out = []
-    polys = (region.geoms if region.geom_type == "MultiPolygon" else [region])
-    for poly in polys:
-        if poly.is_empty or poly.area < w * w:
-            continue
-        out += SKIN.stroke(poly, sp, angle=ang)
-    return out
+    return SKIN.fill(region, w, sp, angle=ang)
 def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
                 z=0.0, overlap=1.5, anchor=True, top_shell=4, bottom_shell=3,
                 inners=None, iron=False, top_w=None, below_paths=None,
