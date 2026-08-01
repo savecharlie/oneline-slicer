@@ -169,22 +169,32 @@ def _link(a, b, region, w):
     return arc
 
 
-def solid_fill(region, w, filler, z, layer_id):
-    """Fill a solid surface with the SAME pattern, driven to full density.
+def solid_fill(region, w, filler, z, layer_id, layer_h=0.28):
+    """Every solid surface, written in one diagonal stroke that never lifts.
 
-    Straight parallel lines -- see `fill/solid.py` for why neither concentric
-    rings nor the layer's own pattern at density 1.0 will do the job.
+    Ivy: "cursive creates quality. Picking up the pencil on the top creates
+    visible boundaries between where it was picked up... Every layer between
+    the infill and the last surface needs to be cursive."
+
+    Not only the visible face: a mark in the layer UNDER the skin is a bump in
+    the skin, so bottoms and internal solid get the same treatment.
+
+    The angle alternates 45/135 by layer so consecutive skins cross, and stays
+    diagonal so the grain never lines up with a wall.
     """
-    sf = FillSolid(w, filler.layer_height if filler else 0.2)
+    from .fill.base import bead_spacing
+    from .fill import skin as SKIN
+    import math as _m
+
+    sp = bead_spacing(w, layer_h)
+    ang = _m.radians(45.0 if layer_id % 2 == 0 else 135.0)
     out = []
     polys = (region.geoms if region.geom_type == "MultiPolygon" else [region])
     for poly in polys:
         if poly.is_empty or poly.area < w * w:
             continue
-        out += sf.fill(poly, density=1.0, z=z, layer_id=layer_id, solid=True)
+        out += SKIN.stroke(poly, sp, angle=ang)
     return out
-
-
 def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
                 z=0.0, overlap=1.5, anchor=True, top_shell=4, bottom_shell=3,
                 inners=None, iron=False, top_w=None, below_paths=None,
@@ -285,7 +295,8 @@ def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
             anchors.extend(R.anchor_ends(paths, bnd))
 
     if solid is not None and not solid.is_empty:
-        add(solid, solid_fill(solid, w, filler, z, i), keep_order=True)
+        add(solid, solid_fill(solid, w, filler, z, i, layer_h),
+            keep_order=True)
     if bridge is not None and not bridge.is_empty and below_paths is not None:
         anch = BR.anchors_from_paths(below_paths, w)
         bw = BRIDGE_WIDTH_OF(w)
@@ -305,7 +316,7 @@ def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
         # the VISIBLE surface gets its own line width -- finer beads, shallower
         # ridges. Orca's profile asks for 0.42 here against 0.60 for the outer
         # wall, and using the wall width for the skin is what made ours coarse.
-        add(top, _in_order(solid_fill(top, top_w or w, filler, z, i),
+        add(top, _in_order(solid_fill(top, top_w or w, filler, z, i, layer_h),
                        region=top, w=top_w or w), monotonic=True)
         if iron:
             # ironing follows the skin it is smoothing, so it goes last and in
