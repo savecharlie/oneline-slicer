@@ -45,18 +45,55 @@ claim is made:**
 - [x] `oneline/fill/gyroid.py` ← `Fill/FillGyroid.cpp` (376). Verified:
       15/25/40% density → 13/22/34% coverage, orientation rotates with height.
 
-## Phase 1 — fill infrastructure  (~4,500 lines)
+## Phase 1 — fill infrastructure
 
 The thing every pattern needs, so it comes before the rest of the patterns.
 
-- [ ] `Fill/FillBase.cpp` (2,784) → `oneline/fill/base.py`
-      Spacing from density, angle rotation per layer, bounding-box expansion,
-      clipping to the surface, `_adjust_solid_spacing`.
+- [x] `Fill/FillBase.cpp` (2,784) → `oneline/fill/base.py`
+      `_adjust_solid_spacing`, `_infill_direction`, `_layer_angle`,
+      `extended_object_bounding_box`, `align_to_grid`, the boundary shrink in
+      `fill_surface`, and density → line spacing.
+      **2,400 of those 2,784 lines are deliberately NOT ported**, and the
+      reason is in the module docstring: `connect_infill` (~1,450) and
+      `connect_base_support` (~950) exist to splice infill line-ends into
+      longer runs by walking the perimeter. That is Orca's answer to *our*
+      question and a strictly weaker one — it can only join ends that already
+      share a boundary, where our spanning tree joins everything in the layer.
+      Porting it would mean carrying a competitor to our own core.
+      **Deferred, not dismissed:** the one thing it has that we lack is
+      *anchoring* (`infill_anchor` = 400%, `infill_anchor_max` = 20 mm — run a
+      bounded distance along the wall so infill is welded to it, not merely
+      touching). That is a real quality feature and it wants its own job.
 - [ ] `Fill/Fill.cpp` (1,739) → `oneline/fill/dispatch.py`
       Which pattern for which surface, density resolution, sparse vs solid vs
-      top/bottom, the anchoring of infill to perimeters.
-- **Test:** gyroid re-driven through the new base must reproduce Phase 0's
-  coverage numbers exactly.
+      top/bottom.
+- **Result.** The test as written — "reproduce Phase 0's numbers exactly" — was
+  the wrong test, because Phase 0's numbers came from constants I had *guessed*
+  rather than read. Reading them changed two:
+  - period was `2·spacing/density`; Orca's is `2π·spacing/(2.44·density)`.
+    The 2.44 is `FillGyroid::DensityAdjust`, the ratio of gyroid's line length
+    per unit area to rectilinear's — it is what makes a requested density mean
+    the same *mass* whichever pattern you pick. My periods were ~22% tight.
+  - minimum surviving fragment was `period/4`; Orca's is `0.8·spacing`, and
+    their comment says why: above that you start deleting the short infill
+    lines that tie thin walls together.
+  - also missing entirely: `CorrectionAngle = −45°`, and the ω anisotropy that
+    shortens the vertical strand against column buckling.
+
+  Measured, 6-layer mean, 40 mm square, 0.42 spacing, density as a fraction of
+  a fully-solid fill's line length:
+
+  | requested | Phase 0 | Phase 1 |
+  |---|---|---|
+  | 15% | 13.0% (−13%) | 14.0% (−6.7%) |
+  | 25% | 22.0% (−12%) | 23.5% (−6.0%) |
+  | 40% | 34.0% (−15%) | 38.3% (−4.3%) |
+
+  The residual is uniform across densities, so it is a calibration offset and
+  not a bug — raster resolution was tested as the cause and **killed** (0.05 mm
+  and 0.15 mm give identical length to three figures). Settling it properly
+  means measuring Orca's own gyroid line length on the same box; logged, not
+  guessed at. Picture: `examples/out/gyroid_phase1.png`.
 
 ## Phase 2 — the remaining cheap patterns  (~1,100 lines)
 

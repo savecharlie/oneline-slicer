@@ -31,3 +31,9 @@ Algorithms implemented from published work rather than ported:
 
   Connected Fermat Spirals — Zhao, Gu, Huang, Garcia, Chen, Tu, Benes, Zhang,
   Cohen-Or, Chen. SIGGRAPH Asia 2016.
+
+oneline/fill/base.py
+    <- src/libslic3r/Fill/FillBase.cpp, FillBase.hpp
+       (_adjust_solid_spacing, _infill_direction, _layer_angle,
+        extended_object_bounding_box, the fill_surface boundary offset)
+    <- src/libslic3r/Point.hpp (align_to_grid)
