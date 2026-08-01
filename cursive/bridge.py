@@ -141,7 +141,8 @@ def _pt(c):
     return Point(c[0], c[1])
 
 
-def roof_fillet(roof, anchors, w, spacing=None, max_pads=400):
+def roof_fillet(roof, anchors, w, spacing=None, max_pads=400,
+                reach=None):
     """Where to put material in THIS layer so the roof above lands on something.
 
     Ivy, looking at the globs on a printed top face: *"how would you connect a
@@ -174,6 +175,23 @@ def roof_fillet(roof, anchors, w, spacing=None, max_pads=400):
     gaps = roof if anchors is None else roof.difference(anchors)
     if gaps.is_empty:
         return []
+
+    # ONLY add what can actually be anchored. The first version filled the
+    # whole unsupported roof in one layer -- 1577 mm of material of which 84%
+    # was itself printed over air. It sagged, and the roof then landed on a
+    # sagged floor, so the roof measured 99.6% supported and the surface still
+    # dropped. A fix that needs its own fix.
+    #
+    # Ivy said it first and I built the wrong thing: "it needs to find short
+    # paths to bridge. Like a spider closing the gap." A spider does not span
+    # the gap in one throw -- it anchors, steps, anchors again. So each layer
+    # may only add material within `reach` of material that already exists,
+    # and the covered area grows inward over several layers until it closes.
+    if anchors is not None and reach:
+        near = anchors.buffer(reach)
+        gaps = gaps.intersection(near)
+        if gaps.is_empty:
+            return []
 
     out = []
     polys = (gaps.geoms if gaps.geom_type in ("MultiPolygon", "GeometryCollection")

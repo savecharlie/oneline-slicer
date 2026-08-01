@@ -43,6 +43,22 @@ BRIDGE_FLOW = 1.1
 #: internal_bridge_speed = 150% of bridge_speed 20 -> 30 mm/s, measured in
 #: their emitted gcode
 BRIDGE_SPEED = 30.0
+#: how many layers ahead a roof pulls a floor toward itself
+FILLET_LAYERS = 6
+#: How far a layer may reach beyond material that already exists.
+#:
+#: Swept, and the answer is much smaller than it looks. At 2.5 mm -- "half a
+#: comfortable bridge" -- buffering thin lattice strands covers nearly the whole
+#: region and the limit does nothing: the first fillet layer came out 15.8%
+#: supported, i.e. 84% printed over air. At 0.8 mm every fillet layer is 100%
+#: supported and the roof lands on 98.9%.
+#:
+#:      reach   first fillet layer   roof
+#:      2.5             15.8%        (meaningless -- floor sagged)
+#:      1.0             30.5%          93.3%
+#:      0.8            100.0%          98.9%
+#:      0.6            100.0%          96.9%
+FILLET_REACH = 0.8
 
 
 def _e_per_mm(width, layer, machine):
@@ -303,18 +319,25 @@ def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
     # missing material, and filling only that turns a point contact into a
     # fan-in. Cura densifies the whole layer (`gradual_infill_steps`); Orca has
     # no equivalent at all. This puts the plastic only where the roof needs it.
-    if fillet and i + 1 < len(inners) and inners[i + 1] is not None:
-        above = D.classify(inners, i + 1, top_shell=top_shell,
-                           bottom_shell=bottom_shell)
+    # Look ahead up to FILLET_LAYERS: a roof several layers up still wants a
+    # floor built toward it, one reachable step at a time.
+    if fillet and inners[i] is not None:
         roof = None
-        for kind in (D.TOP, D.BOTTOM, D.SOLID):
-            g = above.get(kind)
-            if g is not None and not g.is_empty:
-                roof = g if roof is None else roof.union(g)
+        for k in range(1, FILLET_LAYERS + 1):
+            if i + k >= len(inners) or inners[i + k] is None:
+                continue
+            above = D.classify(inners, i + k, top_shell=top_shell,
+                               bottom_shell=bottom_shell)
+            for kind in (D.TOP, D.BOTTOM, D.SOLID):
+                g = above.get(kind)
+                if g is not None and not g.is_empty:
+                    roof = g if roof is None else roof.union(g)
+            if roof is not None:
+                break
         if roof is not None and not roof.is_empty:
             so_far = list(walls) + list(fill) + list(atomic) + list(anchors)
             anch = BR.anchors_from_paths(so_far, w)
-            extra = BR.roof_fillet(roof, anch, w)
+            extra = BR.roof_fillet(roof, anch, w, reach=FILLET_REACH)
             if extra:
                 fill.extend(extra)
                 st_fillet[0] = st_fillet[0] + len(extra)
