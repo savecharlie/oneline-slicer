@@ -172,3 +172,112 @@ class BeadingStrategy:
         else:
             out.left_over = thickness
         return out
+
+
+class LimitedBeadingStrategy:
+    """Cap the wall count, and mark where the walled area ends.
+
+    `LimitedBeadingStrategy`. A meta-strategy wrapping another one: however
+    many beads would fit across the thickness, never emit more than
+    `max_bead_count`.
+
+    Without it the answer is arithmetically right and practically absurd.
+    Running the bare strategy over a real maze-disc layer returned bead counts
+    of 93 to 128 -- because the medial axis of a layer runs through its open
+    INTERIOR too, and 58 mm of interior really would take 128 beads to cross.
+    That region is not wall; it is what infill is for. Orca caps the count and
+    hands the remainder to the fill.
+
+    The zero-width bead is the interesting part and not a quirk. When the count
+    is capped, an extra bead of width 0 is inserted at the inner edge to record
+    where the walled area stops -- so infill and skin have an exact boundary to
+    align to rather than guessing an offset. It is a marker, not a toolpath.
+    """
+
+    def __init__(self, parent, max_bead_count=None, wall_loops=None):
+        """`max_bead_count` is TWICE the wall loop count, not the loop count.
+
+        `WallToolPaths.cpp:525`: `max_bead_count = 2 * inset_count`. A wall
+        loop appears on BOTH faces of a section, so three loops means six beads
+        across it. Pass `wall_loops=` and this does the doubling; pass
+        `max_bead_count=` only if you already have the doubled figure. Getting
+        it wrong halves the walls on every thick section and looks entirely
+        plausible while doing it.
+        """
+        self.parent = parent
+        if max_bead_count is None:
+            if wall_loops is None:
+                raise ValueError("give wall_loops= or max_bead_count=")
+            max_bead_count = 2 * int(wall_loops)
+        self.max_bead_count = int(max_bead_count)
+
+    # pass-throughs, so this is usable anywhere the parent is
+    def __getattr__(self, name):
+        return getattr(self.parent, name)
+
+    def optimal_bead_count(self, thickness):
+        n = self.parent.optimal_bead_count(thickness)
+        return min(n, self.max_bead_count + 1)
+
+    def wall_beads(self, thickness):
+        """Only the beads that are actually WALL: real width, cap respected.
+
+        Use this rather than `compute` until the note below is resolved.
+        Returns [(centre_offset, width), ...] from the outside in.
+        """
+        r = self.compute(thickness)
+        out = []
+        for loc, wid in zip(r.toolpath_locations, r.bead_widths):
+            if wid <= 1e-9:                 # the boundary marker, not a path
+                continue
+            if wid > self.parent.optimal_width * 2.5:
+                continue                    # the leftover interior; see note
+            out.append((loc, wid))
+        return out[:self.max_bead_count]
+
+    def compute(self, thickness, bead_count=None):
+        """NOTE, unresolved: for thicknesses far above the cap this reproduces
+        Orca's arithmetic literally and the result contains a bead whose width
+        is the whole un-walled interior -- 56.25 mm on a 57.6 mm section --
+        while `left_over` reports the same 56.25 mm, so the region appears
+        twice. That is what their code computes; what their CALLER does with it
+        I have not yet traced (`WallToolPaths` presumably takes only the first
+        `max_bead_count` toolpaths). Until that is checked, use `wall_beads`,
+        which returns only beads of plausible width. Flagged rather than
+        quietly "fixed", because a transcription I do not understand is exactly
+        the kind of thing that looks right and is not.
+        """
+        if bead_count is None:
+            bead_count = self.optimal_bead_count(thickness)
+        mx = self.max_bead_count
+
+        if bead_count <= mx:
+            ret = self.parent.compute(thickness, bead_count)
+            n = len(ret.toolpath_locations)
+            if n % 2 == 0 and n == mx:
+                loc = ret.toolpath_locations[mx // 2 - 1]
+                wid = ret.bead_widths[mx // 2 - 1]
+                ret.toolpath_locations.insert(mx // 2, loc + wid / 2.0)
+                ret.bead_widths.insert(mx // 2, 0.0)
+            return ret
+
+        # over the cap: lay out the maximum at its OPTIMAL thickness, then
+        # leave the rest over for infill rather than stretching the walls
+        optimal = self.parent.optimal_thickness(mx)
+        ret = self.parent.compute(optimal, mx)
+        n = len(ret.toolpath_locations)
+        ret.left_over += thickness - ret.total_thickness
+        ret.total_thickness = thickness
+
+        if n % 2 == 1:
+            ret.toolpath_locations[n // 2] = thickness / 2.0
+            ret.bead_widths[n // 2] = thickness - optimal
+        for i in range((n + 1) // 2):
+            ret.toolpath_locations[n - 1 - i] = (thickness
+                                                 - ret.toolpath_locations[i])
+        if mx // 2 >= 1:
+            loc = ret.toolpath_locations[mx // 2 - 1]
+            wid = ret.bead_widths[mx // 2 - 1]
+            ret.toolpath_locations.insert(mx // 2, loc + wid / 2.0)
+            ret.bead_widths.insert(mx // 2, 0.0)
+        return ret
