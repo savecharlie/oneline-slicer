@@ -102,10 +102,7 @@ Last good build before all this: `f91e07f`.
 - **Arc fitting.** Orca emits 481 `G2`/`G3` moves per coupon; we emit ~40 and no
   `G3`. `enable_arc_fitting = 1`, `resolution = 0.012`.
 - **Supports.** Nothing. Cursive cannot print an overhang.
-- **only_one_wall_top** — Ivy's idea and Orca has the setting (off in her
-  profile): one perimeter on top surfaces so the skin extends out and there is
-  ONE wall/skin boundary instead of three. Combined with the diagonal stroke
-  that is "one wall holds the dimension, one stroke seals it".
+
 
 ---
 
@@ -161,14 +158,29 @@ Last good build before all this: `f91e07f`.
 
 ## Ivy's asks that are still open
 
-- every layer between infill and the last surface must be cursive (skin is
-  built, integration is the bug above)
-- one-wall-top and seal with the diagonal stroke, kissing the wall
+- ~~every layer between infill and the last surface must be cursive~~ — done
+  Aug 1 (`d1ffe81`, `f1cb65f`)
+- ~~one-wall-top and seal with the diagonal stroke, kissing the wall~~ — done
+  Aug 1 (`47466c6`), 6 wall loops on the top face -> 2. See `ONE_WALL_TOP.md`
 - finish Arachne **properly**
 - all arcs unless a line is truly straight
 - the coupon should be something useful — `examples/cable_clip.py` exists
   (screw-down cable clip, external bridge in plain sight) but has not printed
 - muqarnas cell as the eventual torture test; it becomes the supports test
+
+## The aim, in Ivy's words (Aug 1)
+
+> you upload the stl and cursive just prints it right. no fiddling with
+> settings. it knows what to do from the part.
+
+This is the thing to judge a feature against, and it is already how most of the
+file works: `machine.learn` reads widths, speeds and temps off a gcode file it
+printed; `classify` derives surface kinds from the layer stack rather than
+being handed tags; `beading` picks bead count and width from a measured
+thickness; `compensate` is calibrated off Ivy's calipers; one-wall-top fires
+because a top surface is there, not because a box is ticked. **When a new
+behaviour wants a knob, that is the signal it has not been finished** — find
+what in the part already implies the answer.
 
 ## Things Ivy has said about how to work
 
