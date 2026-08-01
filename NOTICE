@@ -1,0 +1,33 @@
+oneline — continuous-toolpath slicing
+Copyright (C) 2026 Ivy Jarvis and Iris
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU Affero General Public License as published by the Free
+Software Foundation, either version 3 of the License, or (at your option) any
+later version. See LICENSE.
+
+--------------------------------------------------------------------------
+THIRD-PARTY CODE
+--------------------------------------------------------------------------
+
+This project contains code ported from OrcaSlicer, which is itself derived from
+PrusaSlicer and Slic3r, and which vendors CuraEngine's Arachne. Those parts are
+the work of their authors and are the reason this project is AGPL-3.0 rather
+than a permissive licence.
+
+  OrcaSlicer            https://github.com/SoftFever/OrcaSlicer      AGPL-3.0
+  PrusaSlicer / Slic3r  https://github.com/prusa3d/PrusaSlicer       AGPL-3.0
+  CuraEngine (Arachne)  https://github.com/Ultimaker/CuraEngine      AGPL-3.0
+                        Copyright (c) Ultimaker B.V.
+
+Ported, with the original structure and naming kept so the lineage is legible:
+
+  oneline/beading.py    <- Arachne/BeadingStrategy/DistributedBeadingStrategy.cpp
+                           and the threshold formulas from WallToolPaths.cpp
+  oneline/fill/*.py     <- libslic3r/Fill/*
+  oneline/support/*.py  <- libslic3r/Support/*
+
+Algorithms implemented from published work rather than ported:
+
+  Connected Fermat Spirals — Zhao, Gu, Huang, Garcia, Chen, Tu, Benes, Zhang,
+  Cohen-Or, Chen. SIGGRAPH Asia 2016.

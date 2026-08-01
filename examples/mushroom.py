@@ -42,9 +42,27 @@ def mushroom():
         prof.append((CAP_R * np.cos(t * np.pi / 2) ** 0.7,
                      STEM_TOP + 4.2 + (CAP_TOP - STEM_TOP - 4.2)
                      * np.sin(t * np.pi / 2) ** 0.9))
-    m = trimesh.creation.revolve(np.array(prof), sections=96)
-    m.rezero()
-    return m
+    # NO rezero(). It shifts the min corner to the origin, and the support is
+    # authored about the axis -- rezeroing one and not the other put them in
+    # different frames and stood the support 15 mm to the side of the part it
+    # was meant to hold up. Both are built centred on the axis with z=0 at the
+    # plate; placement is centre_on_bed's job, and it must move both by the
+    # SAME vector.
+    return trimesh.creation.revolve(np.array(prof), sections=96)
+
+
+def frustum(r_bot, r_top, height, sections=28):
+    """A truncated cone. NOT a cone.
+
+    A cone tapers to a point, and a point supports nothing: by the time the
+    branch is under one bead wide the slicer stops emitting it, so the top few
+    millimetres of every column silently vanish and the overhang has nothing
+    under it. Real tree supports keep a usable diameter and flare into a contact
+    tip. Found by rendering the toolpath in elevation and seeing the support
+    stop 3 mm short of the cap.
+    """
+    prof = np.array([(0.0, 0.0), (r_bot, 0.0), (r_top, height), (0.0, height)])
+    return trimesh.creation.revolve(prof, sections=sections)
 
 
 def support_tree():
@@ -55,22 +73,29 @@ def support_tree():
                                            sections=64,
                                            transform=trimesh.transformations
                                            .translation_matrix([0, 0, pad_h / 2])))
-    top_z = STEM_TOP + 0.4 - GAP        # stop just under the flare
+    # Solve the flare for the height of the cap underside AT the support radius.
+    # Hardcoding it off STEM_TOP left the columns 1.4 mm short of the overhang,
+    # because the flare rises as it goes out: r(t)=STEM_R+(CAP_R-STEM_R)*t**0.55,
+    # z(t)=STEM_TOP+4.2*t.
+    t_at_r = ((SUPPORT_R - STEM_R) / (CAP_R - STEM_R)) ** (1 / 0.55)
+    top_z = STEM_TOP + 4.2 * t_at_r - GAP
     for k in range(N_COLUMNS):
         a = 2 * np.pi * k / N_COLUMNS
         top = np.array([SUPPORT_R * np.cos(a), SUPPORT_R * np.sin(a), top_z])
         base = np.array([SUPPORT_R * 0.42 * np.cos(a),
                          SUPPORT_R * 0.42 * np.sin(a), pad_h * 0.5])
-        seg = trimesh.creation.cone(radius=2.4, height=1.0, sections=28)
-        # build a leaning tapered column by lofting a cone onto the segment
         h = float(np.linalg.norm(top - base))
-        col = trimesh.creation.cone(radius=2.4, height=h, sections=28)
-        # taper: cone points up, we want thick at the bottom -> that is a cone
+        col = frustum(2.4, 1.3, h)      # 2.6 mm tip -- printable, and it holds
         T = trimesh.geometry.align_vectors([0, 0, 1], (top - base) / h)
         T[:3, 3] = base
         col.apply_transform(T)
         parts.append(col)
-    return trimesh.util.concatenate(parts)
+    sup = trimesh.util.concatenate(parts)
+    # The leaning cones tip below the plate. Anything under z=0 is unprintable,
+    # and centre_on_bed rests the PART on zero, not the support -- so clip it.
+    sup = sup.slice_plane(plane_origin=[0, 0, 0], plane_normal=[0, 0, 1],
+                          cap=True)
+    return sup
 
 
 if __name__ == "__main__":

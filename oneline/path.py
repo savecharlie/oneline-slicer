@@ -91,7 +91,17 @@ def chain(rings, w=0.6, start=None):
     # on consecutive levels -- the paper's spiral-contour tree weights encode
     # exactly this preference, because a hop between adjacent levels is one bead
     # and always lies in material.
-    root = max(range(len(rings)), key=lambda k: len(rings[k][1]))
+    # Root on the OUTERMOST contour, and on the part of it nearest where we
+    # are coming from. Rooting on "whichever ring has the most vertices" put
+    # the tour's start -- and therefore its end, since it is closed -- on an
+    # inner infill ring deep inside the part, so every crossing to the support
+    # became a travel.
+    lvl0 = [k for k, (l, _) in enumerate(rings) if l == 0] or list(range(len(rings)))
+    if start is not None:
+        root = min(lvl0, key=lambda k: float(
+            ((rings[k][1] - np.asarray(start)) ** 2).sum(1).min()))
+    else:
+        root = max(lvl0, key=lambda k: len(rings[k][1]))
     n = len(rings)
     best = {}                      # unattached ring -> (weight, parent, entry pt)
     kids = {}

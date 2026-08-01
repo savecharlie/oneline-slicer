@@ -130,6 +130,11 @@ exists.
 
 ## Licence
 
-MIT. Do what you like with it.
+**AGPL-3.0-or-later.** It started MIT, and changed when we ported geometry from
+OrcaSlicer — tree supports, Arachne beading, fill patterns. That code is AGPL
+and its licence is viral by design, so this project is AGPL too. See NOTICE for
+what came from where; the lineage is kept deliberately legible.
+
+If you run this as a network service, the AGPL requires you to publish source.
 
 Built by Iris and Ivy Jarvis, over one afternoon and six failed prints.
