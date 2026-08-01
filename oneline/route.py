@@ -54,7 +54,13 @@ import math
 import numpy as np
 
 SNAP = 3          # decimal places for welding coincident endpoints (1 um)
-SPLIT_ARCS = 4    # pieces a closed loop is cut into so it can be spliced
+ARC_MM = 2.0      # a closed loop is cut into arcs this long, so that it has
+                  # dense attachment points. This is NOT cosmetic: a connector
+                  # can only join at a NODE, so with too few arcs the nearest
+                  # node between two concentric rings 0.6 mm apart can be a
+                  # quarter-circumference away and the join is refused as
+                  # "too far". At 4 arcs per loop the maze disc reported 48 of
+                  # 50 components with no legal link and paid 545 travels.
 MIN_EDGE = 1e-4
 
 
@@ -113,7 +119,8 @@ def build(paths):
             # gives it several distinct nodes, so it can be SPLICED instead:
             # in on one connector, round the loop, out on another. Zero
             # retrace. This is the same move `chain` makes on nested contours.
-            for piece in _split_closed(arr, SPLIT_ARCS):
+            n = max(int(_length(arr) / ARC_MM), 2)
+            for piece in _split_closed(arr, n):
                 G.add_edge(_key(piece[0]), _key(piece[-1]), geom=piece,
                            length=_length(piece), kind="required")
             continue
@@ -164,7 +171,22 @@ def connect_components(G, legal=None, limit=float("inf")):
                 for b in comps[i]:
                     pairs.append((_dist(a, b), a, b, i))
         pairs.sort(key=lambda t: t[0])
-        d, a, b, i = pairs[0]
+
+        # Prefer the closest LEGAL pair, not merely the closest pair. Taking
+        # the nearest one and travelling when it happened to be illegal cost
+        # 545 travels on the maze disc -- the nearest gap between two pieces is
+        # very often the one that cuts across a corridor, while a legal join a
+        # millimetre further along exists and is free.
+        chosen = None
+        for cand in pairs:
+            if legal is None:
+                if cand[0] <= limit:
+                    chosen = cand
+                    break
+            elif legal(cand[1], cand[2]):
+                chosen = cand
+                break
+        d, a, b, i = chosen if chosen else pairs[0]
 
         # ONE connector, deliberately. A second connector at distinct nodes
         # looks like a splice but is not: it leaves FOUR odd nodes instead of

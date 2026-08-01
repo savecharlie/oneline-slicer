@@ -395,6 +395,45 @@ better than 43 retractions — no retract, no z-hop, the nozzle never lifts and
 never strings — but it is not the same claim, and the pictures should not be
 described as if it were. Picture: `examples/out/route_walk.png`.
 
+## End to end: routed gcode for the whole disc  (Jul 31)
+
+`oneline/emit_route.py`. Walls + adaptive cubic + anchors -> router -> gcode,
+77 layers of the maze disc.
+
+    extruding moves        360,880
+    travels                    545
+    zero-flow retrace        1,186 moves, 4,900 mm  (0.96% of 510 m of path)
+    extrusion outside the layer region   0 / 45,543 sampled
+    ; FEATURE tags on every path, 0 unmatched WIPE_START
+
+**Two bugs the acceptance test caught, both of which I would have shipped.**
+
+1. *Drawing through air.* `route.walk` was called with no legality test and
+   `emit_route` had no branch for a `travel`-tagged run, so connectors that flew
+   straight across the bore were extruded: 25 moves, worst 12.53 mm of bead in
+   open space. This is the same failure Ivy caught by eye once already ("you
+   just draw a line thru the model to connect them"), and it came back the
+   moment a new code path was added. The fix is a `legal(a,b)` closure over the
+   layer region, and a real travel branch.
+2. *A claim built on the broken build.* Before the fix the emitter reported
+   **7 retractions for the whole print**, and that number was only small because
+   it was cheating -- the connectors that should have been travels were being
+   drawn. The true figure is **550**. Recorded because the wrong number was the
+   more impressive one, and it was already written down before it was checked.
+
+**Two wrong guesses at the travel count, both killed by measurement:** that
+`connect_components` was taking the nearest pair instead of the nearest *legal*
+pair (fixed anyway, changed nothing), and that closed rings had too few
+attachment nodes (also fixed, also changed nothing). The actual reason was
+geometry: at layer 5 the disc is ~50 genuinely separate islands -- wall rings
+4.0 mm long, 10-18 mm apart across open air. Nothing can join those.
+
+**And the router beats one-travel-per-island.** Summed over all layers there are
+**1,235** places where the layer is in separate pieces, and only **545** became
+travels -- 56% were joined with a legal extruded connector running over material
+that already exists. Ivy predicted the ceiling ("a lift per island, no biggie");
+the measured result is well under it.
+
 ## Phase 5 — integration
 
 - [ ] Route infill + supports + walls through one spanning-tree walk per layer
