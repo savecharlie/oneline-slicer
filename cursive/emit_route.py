@@ -30,6 +30,7 @@ from shapely.geometry import LineString
 from . import path as P
 from . import route as R
 from . import bridge as BR
+from . import compensate as CO
 from .fill import dispatch as D
 from .machine import render_preamble
 from .fill.base import fill_boundary
@@ -266,7 +267,8 @@ def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
 
 def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
          wall_loops=3, brim=0, skirt=2, skirt_gap=2.0, pause_layers=(), overlap=1.5, anchor=True,
-         top_shell=4, bottom_shell=3, iron=False, fillet=True):
+         top_shell=4, bottom_shell=3, iron=False, fillet=True,
+         compensate=True):
     s = machine.s
     layer = s["layer_height"]
     w = width or s["outer_width"]
@@ -285,7 +287,7 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
     # comparing our coupon against an Orca slice of the same STL for gate 2:
     # 17 layers vs 18 is not a rounding opinion, it is a short part.
     nlayers = int(np.ceil((hi[2] - lo[2]) / layer))
-    g = [f"; oneline -- routed continuous toolpath, {nlayers} layers"]
+    g = [f"; cursive -- routed continuous toolpath, {nlayers} layers"]
     st = dict(layers=nlayers, runs=0, travels=0, retrace_mm=0.0,
               retrace_moves=0, filament_mm=0.0, extruded_mm=0.0)
     pos = None
@@ -306,6 +308,20 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
         reg = regions[li]
         if reg is None or reg.is_empty:
             continue
+        if compensate:
+            # measured, not guessed -- see compensate.py for the calipers
+            cls0 = D.classify(inners, li, top_shell=top_shell,
+                              bottom_shell=bottom_shell)
+            nom = max(reg.bounds[2] - reg.bounds[0],
+                      reg.bounds[3] - reg.bounds[1])
+            off = CO.layer_offset(li, cls0, {D.TOP, D.BOTTOM, D.SOLID},
+                                  D.SPARSE, nominal=nom)
+            if abs(off) > 1e-4:
+                grown = reg.buffer(off)
+                if not grown.is_empty:
+                    reg = grown
+                    regions[li] = reg
+                    inners[li] = reg.buffer(-overlap * w) or None
 
         walls, fill, anchors, atomic, mono, iron_paths, bridges = layer_paths(
             regions, li, w, wall_loops, filler, density, z, overlap, anchor,

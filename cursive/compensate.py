@@ -67,3 +67,62 @@ def offset_for(cls, amount, kinds_solid, kind_sparse):
     if not amount:
         return 0.0
     return amount * (1.0 - solid_fraction(cls, kinds_solid, kind_sparse))
+
+
+# ---------------------------------------------------------------------------
+# Measured on the coupon, Aug 1 2026, calipers across a 30.00 mm nominal face
+# ---------------------------------------------------------------------------
+#
+#     bottom  30.65   +0.65   +2.17%
+#     middle  29.79   -0.21   -0.70%
+#     top     29.86   -0.14   -0.47%
+#
+# Three separate effects, and they are NOT the same size:
+#
+#   ELEPHANT'S FOOT   bottom - top = +0.79 mm. The first layers are squashed
+#                     out against the plate. By far the largest, and the one
+#                     I had not measured while theorising about the others.
+#   SHRINKAGE         top vs nominal = -0.47%, squarely in PLA's usual
+#                     0.3-0.5% band. Uniform, so a global scale fixes it.
+#   THE WAIST         middle - top = -0.07 mm. Real, and an order of magnitude
+#                     smaller than the elephant's foot. This is the whole of
+#                     the "hourglass" once the foot is accounted for.
+#
+# The lesson, and it is the same one as the top surface: what the eye reads as
+# one defect was three, in a ratio of 11 : 2 : 1, and the biggest was the one
+# nobody had put a number on.
+
+ELEPHANT_FOOT = 0.79      # mm of diameter, bottom over top
+ELEPHANT_LAYERS = 3       # taper it out over this many layers
+SHRINKAGE = 0.0047        # fraction, top vs nominal
+WAIST = 0.07              # mm of diameter, middle vs top
+
+
+def layer_offset(layer_index, cls, kinds_solid, kind_sparse,
+                 elephant=ELEPHANT_FOOT, elephant_layers=ELEPHANT_LAYERS,
+                 shrinkage=SHRINKAGE, waist=WAIST, nominal=None):
+    """Radial offset to apply to this layer's region, in mm.
+
+    Positive pushes the wall out. Three terms, each keyed to its own cause:
+
+      + shrinkage   uniform, every layer, because the whole part comes out
+                    small; scale-equivalent but applied as an offset so it
+                    composes with the others
+      + waist       only where the layer is unbraced, since that is the only
+                    place contraction can actually move the wall
+      - elephant    only the first few layers, tapering, because that is how
+                    far the squash reaches
+
+    All are HALVED because a diameter error is twice its radial offset -- the
+    single easiest way to compensate exactly twice as much as needed.
+    """
+    out = 0.0
+    if shrinkage and nominal:
+        out += shrinkage * nominal / 2.0
+    if waist:
+        out += (waist / 2.0) * (1.0 - solid_fraction(cls, kinds_solid,
+                                                     kind_sparse))
+    if elephant and layer_index < elephant_layers:
+        taper = 1.0 - (layer_index / float(elephant_layers))
+        out -= (elephant / 2.0) * taper
+    return out

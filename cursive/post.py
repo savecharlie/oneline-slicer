@@ -310,13 +310,13 @@ def process(text, e_per_mm=None, retract=None, travel_f=9000):
 def main(argv=None):
     argv = argv or sys.argv[1:]
     if not argv:
-        print("usage: oneline-post <file.gcode>", file=sys.stderr)
+        print("usage: cursive-post <file.gcode>", file=sys.stderr)
         return 2
     path = argv[0]
     text = open(path, errors="ignore").read()
     new, st = process(text, e_per_mm=0.0685)
     open(path, "w").write(new)
-    print(f"oneline-post: {st['layers']} layers, {st['runs']} runs, "
+    print(f"cursive-post: {st['layers']} layers, {st['runs']} runs, "
           f"{st['handoffs']} hand-offs, {st['travels']} travels")
     return 0
 

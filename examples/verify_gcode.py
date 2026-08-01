@@ -20,9 +20,9 @@ import numpy as np
 import trimesh
 from shapely.geometry import LineString
 
-sys.path.insert(0, "/home/ivy/projects/oneline")
-from oneline import path as P                    # noqa: E402
-from oneline.emit import centre_on_bed           # noqa: E402
+sys.path.insert(0, "/home/ivy/projects/cursive")
+from cursive import path as P                    # noqa: E402
+from cursive.emit import centre_on_bed           # noqa: E402
 
 
 def parse(path):

@@ -76,7 +76,7 @@ def emit(mesh, machine, preamble=(), width=None, brim=0, pause_layers=(),
 
     lo, hi = mesh.bounds[0], mesh.bounds[1]
     nlayers = int(np.floor((hi[2] - lo[2]) / layer))
-    g = [f"; oneline -- continuous toolpath, {nlayers} layers"]
+    g = [f"; cursive -- continuous toolpath, {nlayers} layers"]
     st = dict(layers=nlayers, paths=0, travels=0, handoffs=0,
               support_islands=0, filament_mm=0.0)
     state = {"pos": None}

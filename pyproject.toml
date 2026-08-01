@@ -3,7 +3,7 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "oneline-slicer"
+name = "cursive-slicer"
 version = "0.1.0"
 description = "Print an object as a single continuous extrusion. Connected Fermat spirals, on a printer you already own."
 readme = "README.md"
@@ -13,10 +13,10 @@ requires-python = ">=3.9"
 dependencies = ["numpy", "shapely>=2.0", "scipy", "trimesh"]
 
 [project.urls]
-Homepage = "https://github.com/savecharlie/oneline-slicer"
+Homepage = "https://github.com/savecharlie/cursive"
 
 [project.scripts]
-oneline = "oneline.cli:main"
+cursive = "cursive.cli:main"
 
 [tool.setuptools]
-packages = ["oneline"]
+packages = ["cursive"]

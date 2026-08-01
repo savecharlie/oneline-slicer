@@ -1,4 +1,10 @@
-# oneline
+# Cursive
+
+*A slicer that writes your part the way you write your name:
+without lifting the pen.*
+
+The bead breaks only where the object does.
+
 
 Print an object as **a single continuous extrusion** — one unbroken line, from
 the first layer to the last, on a printer you already own.
@@ -14,7 +20,7 @@ every restart is a place a blob can form. On the part that prompted this,
 OrcaSlicer produced **1,808 isolated sub-2 mm extrusions** and **660 metres** of
 non-printing motion. They showed up on the print as dots that globbed.
 
-Same part, same printer, same profile, through `oneline`:
+Same part, same printer, same profile, through `cursive`:
 
 | | OrcaSlicer | oneline |
 |---|---|---|
@@ -92,7 +98,7 @@ pip install -e .
 ## Usage
 
 ```
-oneline part.stl -r ref.gcode -o part_oneline.gcode
+oneline part.stl -r ref.gcode -o part_cursive.gcode
 oneline part.stl -r ref.gcode -o part.gcode --pause 45      # stop to insert a magnet/ball
 oneline part.stl -r ref.gcode -o part.gcode --brim 13       # brim, joined into the same line
 oneline part.stl -r ref.gcode -o part.gcode --width 0.6 --bed 128,128

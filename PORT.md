@@ -8,7 +8,7 @@ maze against our generator's 4). So we bring the geometry in and keep our
 ordering.
 
 **Licence: settled.** OrcaSlicer is AGPL-3.0 and the Arachne files carry
-Ultimaker's own AGPL notice. `oneline` moved MIT → AGPL-3.0-or-later. `NOTICE`
+Ultimaker's own AGPL notice. `cursive` moved MIT → AGPL-3.0-or-later. `NOTICE`
 maps every ported file to its origin. Done, committed `ce97b05`.
 
 **Scale: ~35,000 lines of C++.** Weeks, not an evening. Ordered so that each
@@ -39,7 +39,7 @@ claim is made:**
 ## Phase 0 — done
 
 - [x] Relicense to AGPL-3.0, write NOTICE
-- [x] `oneline/beading.py` ← `Arachne/BeadingStrategy/DistributedBeadingStrategy.cpp`
+- [x] `cursive/beading.py` ← `Arachne/BeadingStrategy/DistributedBeadingStrategy.cpp`
       + the two threshold formulas from `WallToolPaths.cpp`.
       **CORRECTION, Jul 31.** This line said "verified: zero void at every
       thickness tested" and it was false in both halves: the file had never
@@ -49,14 +49,14 @@ claim is made:**
       0.01 to 6.00 mm, **worst void exactly 0.000 mm**, widths + left_over ==
       thickness everywhere, toolpath locations monotonic and in range. The
       claim is now true instead of asserted. A document is not a deliverable.
-- [x] `oneline/fill/gyroid.py` ← `Fill/FillGyroid.cpp` (376). Verified:
+- [x] `cursive/fill/gyroid.py` ← `Fill/FillGyroid.cpp` (376). Verified:
       15/25/40% density → 13/22/34% coverage, orientation rotates with height.
 
 ## Phase 1 — fill infrastructure
 
 The thing every pattern needs, so it comes before the rest of the patterns.
 
-- [x] `Fill/FillBase.cpp` (2,784) → `oneline/fill/base.py`
+- [x] `Fill/FillBase.cpp` (2,784) → `cursive/fill/base.py`
       `_adjust_solid_spacing`, `_infill_direction`, `_layer_angle`,
       `extended_object_bounding_box`, `align_to_grid`, the boundary shrink in
       `fill_surface`, and density → line spacing.
@@ -71,7 +71,7 @@ The thing every pattern needs, so it comes before the rest of the patterns.
       *anchoring* (`infill_anchor` = 400%, `infill_anchor_max` = 20 mm — run a
       bounded distance along the wall so infill is welded to it, not merely
       touching). That is a real quality feature and it wants its own job.
-- [x] `Fill/Fill.cpp` (1,739) → `oneline/fill/dispatch.py`
+- [x] `Fill/Fill.cpp` (1,739) → `cursive/fill/dispatch.py`
       `group_fills`' decision table: which pattern and density for top, bottom,
       internal-solid, sparse and bridge, plus role, angle source and anchoring.
       Skipped: the infill-rotation *template metalanguage* (~330 lines of regex
@@ -173,7 +173,7 @@ done and cost nothing.
 cubic is self-contained and does not touch it. Net ~3,300 lines of C++ we now
 never have to bring across, and the second-largest phase disappears.
 
-- [x] `Fill/FillAdaptive.cpp` (1,570) → `oneline/fill/adaptive.py`
+- [x] `Fill/FillAdaptive.cpp` (1,570) → `cursive/fill/adaptive.py`
       An octree over the mesh, subdivided only where a cube actually contains a
       triangle, so infill is dense against the shell and coarse through the
       middle. Ported: the corner-standing rotation, `make_cubes_properties`,
@@ -223,7 +223,7 @@ for a dependency that was on the list anyway.
 
 ## Phase 3 — Arachne placement  (~4,083 lines, decisions already done)
 
-**Stage A DONE (Jul 31): `oneline/arachne/skeleton.py`.** Polygon -> Voronoi ->
+**Stage A DONE (Jul 31): `cursive/arachne/skeleton.py`.** Polygon -> Voronoi ->
 medial axis with distance-to-boundary, centrality, and bead count per node.
 
 `pyvoronoi` wraps **boost::polygon**'s Voronoi, which is the library Orca
@@ -390,7 +390,7 @@ continuous line possible. Promote it out of the debt list and into Phase 5.
 
 ## Route Inspection walk — BUILT and measured (Jul 31)
 
-`oneline/route.py`. node -> connect components -> fix parity -> Euler circuit.
+`cursive/route.py`. node -> connect components -> fix parity -> Euler circuit.
 
 Driven on a real maze-disc layer, 3 wall loops + adaptive cubic at 15%
 (4,733 mm of required geometry, 6 wall rings and 43 infill segments):
@@ -465,7 +465,7 @@ described as if it were. Picture: `examples/out/route_walk.png`.
 
 ## End to end: routed gcode for the whole disc  (Jul 31)
 
-`oneline/emit_route.py`. Walls + adaptive cubic + anchors -> router -> gcode,
+`cursive/emit_route.py`. Walls + adaptive cubic + anchors -> router -> gcode,
 77 layers of the maze disc.
 
     extruding moves        360,880
@@ -785,7 +785,7 @@ above sparse infill is a **bridge** -- underneath is a lattice, not a surface --
 and lines that cross the gaps the wrong way sag, with every layer above
 inheriting the sag right up to the visible face.
 
-`oneline/bridge.py`, from `BridgeDetector::detect_angle`. Our anchor map is
+`cursive/bridge.py`, from `BridgeDetector::detect_angle`. Our anchor map is
 better than theirs can be: they infer it from the layer below's surfaces, we
 GENERATED the layer below's toolpaths, so `anchors_from_paths` knows where the
 plastic is strand by strand.
@@ -959,7 +959,7 @@ compensation can be a function of the actual cause rather than of size:
     offset(layer) = amount * (1 - solid_fraction(layer))
 
 Solid layers get nothing, fully sparse layers get the full offset, linear
-between. `oneline/compensate.py`.
+between. `cursive/compensate.py`.
 
 **`amount` defaults to ZERO and is not guessed.** It is a real measured
 distance: put calipers across a printed coupon, take the difference between its

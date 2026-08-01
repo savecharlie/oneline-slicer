@@ -28,10 +28,10 @@ import sys
 import numpy as np
 import trimesh
 
-sys.path.insert(0, "/home/ivy/projects/oneline")
-from oneline import machine, emit_route          # noqa: E402
-from oneline.emit import centre_on_bed           # noqa: E402
-from oneline.fill.adaptive import FillAdaptive   # noqa: E402
+sys.path.insert(0, "/home/ivy/projects/cursive")
+from cursive import machine, emit_route          # noqa: E402
+from cursive.emit import centre_on_bed           # noqa: E402
+from cursive.fill.adaptive import FillAdaptive   # noqa: E402
 
 REF = "/home/ivy/Desktop/stargate/3D_Models/trilat/trilat_disc_end_791_oneline.gcode"
 OUT = "/home/ivy/Desktop/stargate/3D_Models/oneline_coupon/cable_clip_v1.gcode"

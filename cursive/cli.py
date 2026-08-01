@@ -1,11 +1,11 @@
-"""oneline <model.stl> --reference <a-gcode-your-printer-printed> -o out.gcode"""
+"""cursive <model.stl> --reference <a-gcode-your-printer-printed> -o out.gcode"""
 import argparse
 import sys
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(
-        prog="oneline",
+        prog="cursive",
         description="Print an object as a single continuous extrusion.")
     ap.add_argument("model", help="STL/3MF/OBJ to slice")
     ap.add_argument("-r", "--reference", required=True,
