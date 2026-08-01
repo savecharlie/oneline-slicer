@@ -115,7 +115,7 @@ The thing every pattern needs, so it comes before the rest of the patterns.
   means measuring Orca's own gyroid line length on the same box; logged, not
   guessed at. Picture: `examples/out/gyroid_phase1.png`.
 
-## Phase 2 — the remaining cheap patterns  (~1,100 lines)
+## Phase 2 — infill patterns  (gyroid, crosshatch, adaptive cubic)
 
 Same shape as gyroid; each is a self-contained generator.
 
@@ -148,23 +148,47 @@ entire purpose is to avoid an abrupt switch. Fixed with a class flag
 The lesson, for the phases to come: **a scalar that tracks well is not evidence
 the geometry is right.** Render the layer sequence and look at it.
 
-- [x] `FillCrossHatch.cpp` (233) — the Orca default for many profiles.
+- [x] `FillCrossHatch.cpp` (233) — Orca's default on many profiles.
       Verified: holds a direction for ~6 layers, morphs through ~3 transform
       layers, then flips, and density tracks request (100% -> 99.9%, sparse
       within 3-11%). Picture: `examples/out/crosshatch_z.png`.
-- [ ] `FillLine.cpp` (122), `FillConcentric.cpp` (148)
-- [ ] `Fill3DHoneycomb.cpp` (305)
-- [ ] `FillTpmsD.cpp` (162), `FillTpmsFK.cpp` (169)
-- **Test:** each pattern's coverage tracks requested density within 15%.
 
-## Phase 3 — rectilinear  (3,981 lines)
+### Scope cut, Ivy, Jul 31: gyroid and adaptive cubic, and nothing else.
 
-- [ ] `Fill/FillRectilinear.cpp` → `oneline/fill/rectilinear.py`
-      Grid, triangles, stars, cubic. The big one, and the most-used default.
-      Its complexity is the segment/intersection machinery, not the pattern.
-- **Test:** grid at 15% on a hollow box; count strand crossings per layer.
+"that's all anyone should ever need" — and she is right about her own prints:
+her profile slices `sparse_infill_pattern = adaptivecubic`. Gyroid covers
+isotropic strength, adaptive cubic covers everything else by putting the
+material where the model actually is. CrossHatch stays because it is already
+done and cost nothing.
 
-## Phase 4 — Arachne placement  (~4,083 lines, decisions already done)
+**Dropped: Line, Concentric, 3DHoneycomb, TpmsD, TpmsFK** (~900 lines).
+**Dropped: all of Phase 3, `FillRectilinear.cpp` (3,981 lines)** — adaptive
+cubic is self-contained and does not touch it. Net ~3,300 lines of C++ we now
+never have to bring across, and the second-largest phase disappears.
+
+- [ ] `Fill/FillAdaptive.cpp` (1,570) → `oneline/fill/adaptive.py`
+      An octree built over the mesh, subdivided where there is surface nearby,
+      so infill is dense near the shell and sparse in the middle. Needs
+      `build_octree`, `adaptive_fill_line_spacing`, the three cubic rotations,
+      `generate_infill_lines_recursive`, and a decision about
+      `connect_lines_using_hooks`.
+
+**The consequence of dropping Rectilinear, said out loud rather than
+discovered later.** Top, bottom and internal-solid surfaces were going to be
+filled by monotonic/rectilinear, which lives in the file we just cut. They will
+instead be filled by our own `rings_of` + `chain` — repeated inward offsets,
+which *is* concentric solid fill, and which is already one continuous line
+where monotonic rectilinear is not. That is a straight win except for one
+thing: concentric fill leaves voids where the offsets collide at varying
+thickness. That is exactly what Arachne fixes. **So this cut promotes Phase 4
+from optional to load-bearing.** Good trade — 3,981 lines dropped in exchange
+for a dependency that was on the list anyway.
+
+## Phase 3 — Arachne placement  (~4,083 lines, decisions already done)
+
+**Load-bearing now, not optional** — see the scope cut above: solid surfaces
+are filled concentrically by our own walk, and concentric fill is exactly what
+Arachne exists to make void-free.
 
 `beading.py` already answers *how many beads and how wide*. What is missing is
 *where they go* when the wall thickness varies.
@@ -177,7 +201,7 @@ the geometry is right.** Render the layer sequence and look at it.
 - **Test:** the 0.23 mm void down the centreline of the maze wall must vanish;
   measured coverage ≥ 99% on the disc's wall layers.
 
-## Phase 5 — tree supports  (18,571 lines)
+## Phase 4 — tree supports  (18,571 lines)
 
 The largest, and the one my 150-line generator is a poor imitation of.
 
@@ -216,7 +240,7 @@ test in Phase 5, not a result. The debt it creates: the connecting strands must
 themselves be self-supporting, and they are what the frame's stiffness depends
 on, so they are structural now and not merely a path convenience.
 
-## Phase 6 — integration
+## Phase 5 — integration
 
 - [ ] Route infill + supports + walls through one spanning-tree walk per layer
 - [ ] Leapfrog ordering (done in `emit.py`) extended to infill
