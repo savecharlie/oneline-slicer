@@ -501,6 +501,44 @@ and there is less room to dodge into. Cost: -35 mm of extrusion, i.e. free.
 
 The metric was wrong three times and the geometry was right all three times.
 
+## Solid skins  (Jul 31)
+
+`dispatch.py` was ported in Phase 1, verified to the square millimetre -- and
+then never wired in, so the pipeline made lovely toolpaths for objects with no
+top skin. Now wired: the region stack is sliced up front (classification needs
+the layer above and below), surfaces are classified on the INFILL regions
+rather than the raw layer regions (else the walls, always present, mask every
+top), and solid gets its own fill.
+
+**Three attempts at the solid fill, two of them wrong:**
+
+1. *Concentric rings* (`rings_of` on the solid region). Covers the area and the
+   router swallows it whole since the rings nest -- but it voids where offsets
+   collide at varying thickness, which would have made Arachne a hard
+   dependency just for a clean top. **Ivy: "we don't need concentric fill."**
+2. *The layer's own pattern at density 1.0.* The obvious next idea, and it does
+   nothing: adaptive cubic's density lives in the OCTREE, built once per
+   object, so passing `density=1.0` at fill time changes no geometry at all.
+   Measured -- a "solid" layer came back at 10% coverage, exactly the sparse
+   value.
+3. **`fill/solid.py`: straight parallel lines.** Forty lines. This is NOT the
+   `FillRectilinear.cpp` we dropped -- those 3,981 lines serve grid, triangles,
+   stars, cubic and the monotonic orderings. A single set of parallel lines
+   clipped to a region is all a skin needs. Keeps `adjust_solid_spacing` (so
+   the skin does not leave a sliver at the far wall) and the 0/90 per-layer
+   alternation (so consecutive skins cross).
+
+Verified on a closed 40x28x6 box: layers 0-2 solid at 97% coverage
+(`bottom_shell=3`), layers 3-16 sparse at 10%, layers 17-20 solid
+(`top_shell=4`), and the line count alternates 43/63 per layer, which is the
+crossing. Anchors appear only on layers that have loose ends.
+
+**And anchoring had to be extended to every fill, not just sparse.** Solid skin
+is hundreds of separate parallel lines and therefore has by far the most loose
+ends on the layer. Anchoring only the sparse infill took the coupon from 72
+zero-flow moves to **1,435**, and 58 mm of dead motion to **937 mm**. Anchoring
+all of it puts it back: **72 moves, 48 mm of 24,216 mm -- 0.2%.**
+
 ## Phase 5 — integration
 
 - [ ] Route infill + supports + walls through one spanning-tree walk per layer

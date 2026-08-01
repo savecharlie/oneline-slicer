@@ -53,3 +53,8 @@ oneline/fill/adaptive.py
        (Orca's header credits the idea to @mboerwinkle's work for CuraEngine,
         issues/381 and PR 401; the triangle/AABB SAT test derives from
         MathGeoLib, after Ericson, Real-Time Collision Detection pp.169-172)
+
+oneline/fill/solid.py
+    original (the simple parallel-line case), but keeps two behaviours from
+    src/libslic3r/Fill/FillBase.cpp: _adjust_solid_spacing and the per-layer
+    0/90 alternation. NOT a port of FillRectilinear.cpp.

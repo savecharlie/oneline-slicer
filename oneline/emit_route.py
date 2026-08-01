@@ -29,8 +29,10 @@ from shapely.geometry import LineString
 
 from . import path as P
 from . import route as R
+from .fill import dispatch as D
 from .machine import render_preamble
 from .fill.base import fill_boundary
+from .fill.solid import FillSolid
 
 MAX_CONNECT = 3.0
 
@@ -40,8 +42,25 @@ def _e_per_mm(width, layer, machine):
     return width * layer * machine.s["flow"] / area
 
 
-def layer_paths(reg, w, wall_loops=3, filler=None, density=0.15, z=0.0,
-                layer_id=0, overlap=1.5, anchor=True):
+def solid_fill(region, w, filler, z, layer_id):
+    """Fill a solid surface with the SAME pattern, driven to full density.
+
+    Straight parallel lines -- see `fill/solid.py` for why neither concentric
+    rings nor the layer's own pattern at density 1.0 will do the job.
+    """
+    sf = FillSolid(w, filler.layer_height if filler else 0.2)
+    out = []
+    polys = (region.geoms if region.geom_type == "MultiPolygon" else [region])
+    for poly in polys:
+        if poly.is_empty or poly.area < w * w:
+            continue
+        out += sf.fill(poly, density=1.0, z=z, layer_id=layer_id, solid=True)
+    return out
+
+
+def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
+                z=0.0, overlap=1.5, anchor=True, top_shell=4, bottom_shell=3,
+                inners=None):
     """Everything this layer must print, as polylines ready for the router.
 
     `overlap` is in line widths and it is not a free parameter -- it was swept.
@@ -49,26 +68,56 @@ def layer_paths(reg, w, wall_loops=3, filler=None, density=0.15, z=0.0,
     lands exactly on the innermost wall's centreline, it is an order of
     magnitude WORSE (88 flow stops against 2) because touching the wall turns
     pairable loose ends into T-junctions that anchoring can no longer pair.
+
+    Surfaces are classified on the stack of INFILL regions, not raw layer
+    regions, so "nothing above me" means nothing above me *in the space infill
+    occupies* -- otherwise the walls, which are always there, mask every top.
     """
+    reg = regions[i]
     walls = [r[1] if isinstance(r, tuple) else r
              for r in P.rings_of(reg, w, max_levels=wall_loops)]
-    if filler is None:
+    if filler is None or inners is None:
         return walls, [], []
 
-    inner = reg.buffer(-overlap * w)
-    if inner.is_empty:
+    inner = inners[i]
+    if inner is None or inner.is_empty:
         return walls, [], []
-    fill = filler.fill(inner, density=density, z=z, layer_id=layer_id)
-    anchors = []
-    if anchor and fill:
-        bnd = fill_boundary(inner, w, 0.0)
+
+    cls = D.classify(inners, i, top_shell=top_shell, bottom_shell=bottom_shell)
+    solid = None
+    for kind in (D.TOP, D.BOTTOM, D.SOLID):
+        g = cls.get(kind)
+        if g is not None and not g.is_empty:
+            solid = g if solid is None else solid.union(g)
+
+    # Anchor EVERY kind of fill, not just sparse. Solid skin is hundreds of
+    # separate parallel lines, so it has by far the most loose ends of
+    # anything on the layer -- leaving it unanchored took the coupon from 72
+    # zero-flow moves to 1,435. Anchoring is what turns a loose end from an
+    # odd-degree T-junction into part of the walk.
+    fill, anchors = [], []
+
+    def add(region, paths):
+        if not paths:
+            return
+        fill.extend(paths)
+        if not anchor:
+            return
+        bnd = fill_boundary(region, w, 0.0)
         if bnd is not None and not bnd.is_empty:
-            anchors = R.anchor_ends(fill, bnd)
+            anchors.extend(R.anchor_ends(paths, bnd))
+
+    if solid is not None and not solid.is_empty:
+        add(solid, solid_fill(solid, w, filler, z, i))
+    sparse = cls.get(D.SPARSE)
+    if sparse is not None and not sparse.is_empty:
+        add(sparse, filler.fill(sparse, density=density, z=z, layer_id=i))
     return walls, fill, anchors
 
 
 def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
-         wall_loops=3, brim=0, pause_layers=(), overlap=1.5, anchor=True):
+         wall_loops=3, brim=0, pause_layers=(), overlap=1.5, anchor=True,
+         top_shell=4, bottom_shell=3):
     s = machine.s
     layer = s["layer_height"]
     w = width or s["outer_width"]
@@ -86,14 +135,24 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
               retrace_moves=0, filament_mm=0.0, extruded_mm=0.0)
     pos = None
 
+    # Surface classification needs the layer ABOVE and BELOW, so the whole
+    # stack is sliced before anything is emitted.
+    regions, inners = [], []
+    for li in range(nlayers):
+        r = P.layer_region(mesh, lo[2] + (li + 0.5) * layer)
+        regions.append(r)
+        inners.append(None if r is None or r.is_empty
+                      else (r.buffer(-overlap * w) or None))
+
     for li in range(nlayers):
         z = lo[2] + (li + 1) * layer
-        reg = P.layer_region(mesh, z - layer * 0.5)
+        reg = regions[li]
         if reg is None or reg.is_empty:
             continue
 
         walls, fill, anchors = layer_paths(
-            reg, w, wall_loops, filler, density, z, li, overlap, anchor)
+            regions, li, w, wall_loops, filler, density, z, overlap, anchor,
+            top_shell, bottom_shell, inners)
         paths = list(walls) + list(fill) + list(anchors)
         if brim and li == 0:
             # brim_rings returns (level, ring) tuples, like rings_of
