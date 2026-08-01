@@ -325,7 +325,7 @@ def verify(paths, region, w):
     return worst, nlong, outside
 
 
-def skirt_lead_in(region, w, loops=2, gap=2.0, lead=None):
+def skirt_lead_in(region, w, loops=2, gap=2.0, lead=None, target_pt=None):
     """A skirt that is the BEGINNING of the part's bead, not a separate loop.
 
     Ivy's design. A normal skirt is a detached ring: you print it, retract,
@@ -379,7 +379,25 @@ def skirt_lead_in(region, w, loops=2, gap=2.0, lead=None):
         j = int(np.argmin(d))
         out = np.vstack([out, np.roll(nxt[:-1], -j, axis=0), nxt[j:j + 1]])
 
-    # single lead-in, at the point of the last ring nearest the part
+    # Single lead-in. Land it where the part's walk actually BEGINS, not
+    # merely on the wall somewhere: those are different points, and the
+    # difference was the last break in the coin's first layer -- the skirt
+    # ended 22.26 mm from where the bead started, over material, and the
+    # nozzle lifted to cross it. A skirt whose whole purpose is to arrive
+    # primed and unbroken cannot end with a hop.
+    if target_pt is not None:
+        tgt = np.asarray(target_pt, float).reshape(1, 2)
+        # roll the last ring so it FINISHES nearest the walk's start, then
+        # step in -- otherwise the lead-in is short but the skirt ended on the
+        # far side of the part and the saving is imaginary
+        ring = out
+        d0 = np.hypot(*(ring[:, None, :] - tgt[None, 0, :]).T)
+        j0 = int(np.argmin(d0))
+        out = np.vstack([ring[:1], np.roll(ring[1:-1], -(j0 - 1), axis=0),
+                         ring[j0:j0 + 1]]) if len(ring) > 3 else ring
+        return np.vstack([out, tgt])
+
+    # otherwise, the point of the last ring nearest the part
     d = np.hypot(*(target[:, None, :] - out[None, -1, :]).T)
     j = int(np.argmin(d))
     return np.vstack([out, target[j:j + 1]])

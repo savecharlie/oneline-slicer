@@ -582,11 +582,10 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
             # brim_rings returns (level, ring) tuples, like rings_of
             paths = [b[1] if isinstance(b, tuple) else b
                      for b in P.brim_rings(reg, w, brim)] + paths
+        # the skirt is built AFTER the walk, further down, so its lead-in can
+        # aim at the exact point the bead starts rather than at the wall in
+        # general -- see `P.skirt_lead_in(target_pt=...)`
         lead = None
-        if skirt and li == 0:
-            # the skirt IS the start of the bead: it primes the nozzle and then
-            # runs into the part, so nothing is retracted before the first wall
-            lead = P.skirt_lead_in(reg, w, loops=skirt, gap=skirt_gap)
         if not paths:
             continue
 
@@ -669,7 +668,10 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
         g.append(f"G1 Z{z + zoff:.3f}")
 
         # --- the skirt, and the bead starts here ---------------------------
-        if lead is not None and len(lead) >= 2:
+        # Emitted further down, once the walk is known, so its lead-in can end
+        # exactly where the bead begins. See `_emit_lead`.
+
+        def _emit_lead(lead):
             st["travels"] += 1
             g.extend([f"G1 E-{retract:.3f} F1800",
                       f"G1 Z{z + zoff + hop:.3f}",
@@ -679,10 +681,10 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
             g.append("M204 S%d" % ACCEL["skirt"])
             g.append("; FEATURE: Skirt")
             g.append(f"; LINE_WIDTH: {w}")
-            lead = _simplify(lead)
-            seg = np.linalg.norm(np.diff(lead, axis=0), axis=1)
+            arr = _simplify(lead)
+            seg = np.linalg.norm(np.diff(arr, axis=0), axis=1)
             carry, cur_f = 0.0, None
-            for (x, y), dd in zip(lead[1:], seg):
+            for (x, y), dd in zip(arr[1:], seg):
                 carry += dd
                 if carry < 0.02:
                     continue
@@ -693,7 +695,7 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
                 g.append(f"G1 X{x:.3f} Y{y:.3f} E{e:.5f}"
                          + (f" F{feed}" if feed != cur_f else ""))
                 cur_f = feed
-            pos = lead[-1]
+            return arr[-1]
 
         def hop_to(target, cur):
             """Get the nozzle from `cur` to `target`. Around, never over.
@@ -742,6 +744,13 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
             return target
 
         first = runs[0][0][0]
+        if skirt and li == 0:
+            # the skirt IS the start of the bead: it primes the nozzle and runs
+            # into the part, so nothing is retracted before the first wall
+            lead = P.skirt_lead_in(reg, w, loops=skirt, gap=skirt_gap,
+                                   target_pt=first)
+        if lead is not None and len(lead) >= 2:
+            pos = _emit_lead(lead)
         if pos is None or float(np.hypot(*(np.asarray(first) - pos))) > MAX_CONNECT:
             pos = hop_to(first, pos)
         pos = np.asarray(first, float)

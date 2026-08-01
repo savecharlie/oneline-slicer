@@ -225,6 +225,86 @@ def _split_closed(arr, n):
     return out or [arr]
 
 
+def _split_edge_at(G, u, v, k, pt):
+    """Insert a node partway along an edge, keeping its geometry and tags.
+
+    Returns the new node key, or an existing endpoint when `pt` lands on one.
+    """
+    from shapely.geometry import LineString, Point
+    d = G[u][v][k]
+    geom = np.asarray(d["geom"], float)
+    if _key(geom[0]) != u:
+        geom = geom[::-1]
+    node = _key(tuple(pt))
+    if node == u or node == v:
+        return node
+    ls = LineString(geom)
+    t = ls.project(Point(pt))
+    if t <= 1e-9 or t >= ls.length - 1e-9:
+        return u if t <= 1e-9 else v
+    # split the polyline at the projected distance, keeping every vertex
+    run, first = 0.0, [geom[0]]
+    second, done = [], False
+    for p, q in zip(geom[:-1], geom[1:]):
+        seg = float(np.hypot(*(q - p)))
+        if not done and run + seg >= t:
+            cut = np.asarray(ls.interpolate(t).coords[0], float)
+            first.append(cut)
+            second = [cut, q]
+            done = True
+        elif done:
+            second.append(q)
+        else:
+            first.append(q)
+        run += seg
+    if not done:
+        return v
+    a1, a2 = np.asarray(first, float), np.asarray(second, float)
+    G.remove_edge(u, v, k)
+    for arr, x, y in ((a1, u, node), (a2, node, v)):
+        if len(arr) >= 2:
+            G.add_edge(x, y, geom=arr, length=_length(arr),
+                       kind=d["kind"], role=d.get("role"))
+    return node
+
+
+def _closest_between(G, compA, compB):
+    """Closest approach between two components, ANYWHERE along their edges.
+
+    Node-to-node was the old question and it is the wrong one. The cursive skin
+    reaches the router as a single edge with exactly two nodes, so a node-only
+    search could join it to a wall only at its two far ends -- 22.26 mm on the
+    coin's first layer -- while the skin runs 0.8 mm from that wall along its
+    whole length. Measured: three breaks on layer 0, of 22.26, 11.33 and
+    11.33 mm, every one of them reported "straight line stays on material".
+    They were not gaps in the object. They were gaps in the question.
+    """
+    from shapely.geometry import LineString, Point
+    from shapely.ops import nearest_points
+
+    def edges_of(comp):
+        out = []
+        for u, v, k, d in G.edges(keys=True, data=True):
+            if u in comp or v in comp:
+                g = np.asarray(d["geom"], float)
+                if len(g) >= 2:
+                    out.append((u, v, k, LineString(g)))
+        return out
+
+    ea, eb = edges_of(compA), edges_of(compB)
+    if not ea or not eb:
+        return None
+    best = None
+    for ua, va, ka, la in ea:
+        for ub, vb, kb, lb in eb:
+            d = la.distance(lb)
+            if best is None or d < best[0]:
+                pa, pb = nearest_points(la, lb)
+                best = (d, (pa.x, pa.y), (pb.x, pb.y),
+                        (ua, va, ka), (ub, vb, kb))
+    return best
+
+
 def connect_components(G, legal=None, limit=float("inf")):
     """Prim's over components: cheapest legal hop until the graph is connected.
 
@@ -263,6 +343,27 @@ def connect_components(G, legal=None, limit=float("inf")):
                 chosen = cand
                 break
         d, a, b, i = chosen if chosen else pairs[0]
+
+        # If no node-to-node join was legal, ask the better question: where do
+        # these two components come CLOSEST, anywhere along their edges? Split
+        # whichever edges carry that closest approach and join there. See
+        # `_closest_between` -- on the coin's first layer this turns a 22 mm
+        # lift into a sub-millimetre step, because the skin was always running
+        # alongside the wall and only its ENDS were far away.
+        if chosen is None:
+            near = _closest_between(G, comps[0], comps[i])
+            if near is not None and (legal is None or legal(near[1], near[2])):
+                d2, pa, pb, ea, eb = near
+                na = _split_edge_at(G, ea[0], ea[1], ea[2], pa)
+                # the first split can renumber keys on the second edge, so
+                # re-resolve it rather than trusting the stale (u, v, k)
+                if G.has_edge(eb[0], eb[1], eb[2]):
+                    nb = _split_edge_at(G, eb[0], eb[1], eb[2], pb)
+                else:
+                    nb = _key(tuple(pb))
+                if na in G and nb in G:
+                    d, a, b = d2, na, nb
+                    chosen = True
 
         # ONE connector, deliberately. A second connector at distinct nodes
         # looks like a splice but is not: it leaves FOUR odd nodes instead of
