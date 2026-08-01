@@ -33,7 +33,7 @@ from . import bridge as BR
 from . import compensate as CO
 from .fill import dispatch as D
 from .machine import render_preamble
-from .fill.base import fill_boundary
+from .fill.base import fill_boundary, bead_spacing
 from .fill.solid import FillSolid, FillIroning
 
 MAX_CONNECT = 3.0
@@ -164,7 +164,7 @@ def solid_fill(region, w, filler, z, layer_id):
 def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
                 z=0.0, overlap=1.5, anchor=True, top_shell=4, bottom_shell=3,
                 inners=None, iron=False, top_w=None, below_paths=None,
-                fillet=True, st_fillet=None):
+                fillet=True, st_fillet=None, layer_h=0.2):
     """Everything this layer must print, as polylines ready for the router.
 
     `overlap` is in line widths and it is not a free parameter -- it was swept.
@@ -179,8 +179,9 @@ def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
     """
     st_fillet = st_fillet if st_fillet is not None else [0]
     reg = regions[i]
+    sp = bead_spacing(w, layer_h)
     walls = [r[1] if isinstance(r, tuple) else r
-             for r in P.rings_of(reg, w, max_levels=wall_loops)]
+             for r in P.rings_of(reg, w, max_levels=wall_loops, spacing=sp)]
     if filler is None or inners is None:
         return walls, [], []
 
@@ -356,8 +357,9 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
     for li in range(nlayers):
         r = P.layer_region(mesh, lo[2] + (li + 0.5) * layer)
         regions.append(r)
+        _sp = bead_spacing(w, layer)
         inners.append(None if r is None or r.is_empty
-                      else (r.buffer(-overlap * w) or None))
+                      else (r.buffer(-(w * 0.5 + overlap * _sp)) or None))
 
     for li in range(nlayers):
         z = lo[2] + (li + 1) * layer
@@ -382,7 +384,7 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
         walls, fill, anchors, atomic, mono, iron_paths, bridges = layer_paths(
             regions, li, w, wall_loops, filler, density, z, overlap, anchor,
             top_shell, bottom_shell, inners, iron, s.get('top_width'),
-            prev_paths, fillet, st_fillet)
+            prev_paths, fillet, st_fillet, layer)
         paths = list(walls) + list(fill) + list(anchors)
         if brim and li == 0:
             # brim_rings returns (level, ring) tuples, like rings_of

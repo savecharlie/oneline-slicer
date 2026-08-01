@@ -33,6 +33,31 @@ import numpy as np
 EPS = 1e-9
 
 
+def bead_spacing(width, layer_height):
+    """Centre-to-centre distance for beads of this width. NOT the width.
+
+    `Flow::rounded_rectangle_extrusion_spacing`:
+
+        spacing = width - height * (1 - pi/4)
+
+    A bead is a rectangle with rounded sides, so neighbours interlock and sit
+    CLOSER together than their nominal width. At 0.6 x 0.28 the spacing is
+    0.540, not 0.600 -- tile at 0.600 and every pair of beads has a 0.06 mm
+    gap between them, a tenth of a line width.
+
+    We tiled at the width everywhere, and it did not show, because we were also
+    over-extruding by 14% and the surplus filled the gaps. Fixing the flow on
+    Aug 1 removed the surplus and the gaps appeared: Ivy, looking at a printed
+    wall, "the outer wall and inner wall are higher than the space between".
+
+    One bug was hiding another. Worth remembering that fixing something can be
+    what REVEALS a defect rather than what causes it -- and that the honest
+    reading of a regression is sometimes "this was always broken".
+    """
+    out = width - layer_height * (1.0 - 0.25 * np.pi)
+    return out if out > 1e-6 else width
+
+
 def adjust_solid_spacing(width, distance):
     """Grow the line spacing so a whole number of lines spans `width`.
 

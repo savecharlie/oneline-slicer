@@ -28,7 +28,8 @@ import math
 
 import numpy as np
 
-from .base import Fill, adjust_solid_spacing, extended_bounding_box
+from .base import (Fill, adjust_solid_spacing, bead_spacing,
+                   extended_bounding_box)
 
 
 class FillSolid(Fill):
@@ -45,7 +46,8 @@ class FillSolid(Fill):
         if width <= 0:
             return []
 
-        spacing = params["distance"]
+        # tile at the BEAD SPACING, not the width -- rounded sides interlock
+        spacing = bead_spacing(params["distance"], self.layer_height)
         if params.get("solid"):
             spacing = adjust_solid_spacing(width, spacing)
 

@@ -21,16 +21,25 @@ from shapely.geometry import Polygon, MultiPolygon, LineString
 from shapely.ops import unary_union
 
 
-def rings_of(region, w, max_levels=64):
-    """Iso-contours of `region` spaced by `w`, as (level, ring) closed arrays.
+def rings_of(region, w, max_levels=64, spacing=None):
+    """Iso-contours of `region`, as (level, ring) closed arrays.
 
-    Level i sits at depth (i + 0.5) * w, which is the paper's
-    d(boundary, c_i) = (i - 0.5)w with i starting at 1: the first bead's
-    CENTRELINE is half a width inside the boundary, not on it.
+    The FIRST bead's centreline sits half a WIDTH inside the boundary, so its
+    edge lands on the boundary. Every bead after that is stepped by the
+    SPACING, which is smaller:
+
+        depth(i) = w/2 + i * spacing        spacing = w - h(1 - pi/4)
+
+    Stepping by the width instead leaves a gap between every pair of beads --
+    0.06 mm at 0.6 x 0.28, a tenth of a line. It did not show while we were
+    over-extruding 14%, because the surplus filled the gaps; it appeared the
+    moment the flow was fixed. Ivy, on a printed wall: "the outer wall and
+    inner wall are higher than the space between".
     """
+    sp = w if spacing is None else spacing
     out = []
     for i in range(max_levels):
-        d = (i + 0.5) * w
+        d = w * 0.5 + i * sp
         shrunk = region.buffer(-d, join_style=2, mitre_limit=2.0)
         if shrunk.is_empty:
             break
