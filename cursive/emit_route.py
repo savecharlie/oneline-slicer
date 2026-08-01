@@ -223,7 +223,8 @@ def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
     if inner is None or inner.is_empty:
         return walls, [], []
 
-    cls = D.classify(inners, i, top_shell=top_shell, bottom_shell=bottom_shell)
+    cls = D.classify(inners, i, top_shell=top_shell, bottom_shell=bottom_shell,
+                     spacing=sp)
     # The TOP surface is handled apart from everything else. It is the only
     # face anyone looks at, and its smoothness is entirely a question of the
     # order its lines are laid in -- an order the router is otherwise free to
@@ -255,7 +256,7 @@ def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
     bridge = None
     if i > 0 and inners[i - 1] is not None:
         prev = D.classify(inners, i - 1, top_shell=top_shell,
-                          bottom_shell=bottom_shell)
+                          bottom_shell=bottom_shell, spacing=sp)
         sparse_below = prev.get(D.SPARSE)
         if sparse_below is not None and not sparse_below.is_empty:
             for g in (top, solid):
@@ -346,7 +347,7 @@ def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
             if i + k >= len(inners) or inners[i + k] is None:
                 continue
             above = D.classify(inners, i + k, top_shell=top_shell,
-                               bottom_shell=bottom_shell)
+                               bottom_shell=bottom_shell, spacing=sp)
             for kind in (D.TOP, D.BOTTOM, D.SOLID):
                 g = above.get(kind)
                 if g is not None and not g.is_empty:
@@ -396,12 +397,28 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
     # Surface classification needs the layer ABOVE and BELOW, so the whole
     # stack is sliced before anything is emitted.
     regions, inners = [], []
+
+    def inner_of(r):
+        """The infill region of a layer -- ONE definition, used everywhere.
+
+        This used to be written out twice: here, and again where dimensional
+        compensation regrows a layer. The two spellings disagreed by
+        `0.5*w + overlap*(spacing - w)` = 0.21 mm, so every compensated layer
+        got an infill region 0.21 mm wider than its neighbours' -- and
+        `classify`, which is nothing but difference-of-neighbours, read that
+        hairline as a TOP SURFACE on layer after layer of a straight prism.
+        Measured on the coupon: a 0.30 mm ring, 361.8 mm long, on every middle
+        layer, which the skin then wrote 5,448 mm of bead into instead of 150.
+        A number that appears twice will disagree with itself eventually.
+        """
+        if r is None or r.is_empty:
+            return None
+        return r.buffer(-(w * 0.5 + overlap * bead_spacing(w, layer))) or None
+
     for li in range(nlayers):
         r = P.layer_region(mesh, lo[2] + (li + 0.5) * layer)
         regions.append(r)
-        _sp = bead_spacing(w, layer)
-        inners.append(None if r is None or r.is_empty
-                      else (r.buffer(-(w * 0.5 + overlap * _sp)) or None))
+        inners.append(inner_of(r))
 
     for li in range(nlayers):
         z = lo[2] + (li + 1) * layer
@@ -411,7 +428,8 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
         if compensate:
             # measured, not guessed -- see compensate.py for the calipers
             cls0 = D.classify(inners, li, top_shell=top_shell,
-                              bottom_shell=bottom_shell)
+                              bottom_shell=bottom_shell,
+                              spacing=bead_spacing(w, layer))
             nom = max(reg.bounds[2] - reg.bounds[0],
                       reg.bounds[3] - reg.bounds[1])
             off = CO.layer_offset(li, cls0, {D.TOP, D.BOTTOM, D.SOLID},
@@ -421,7 +439,7 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
                 if not grown.is_empty:
                     reg = grown
                     regions[li] = reg
-                    inners[li] = reg.buffer(-overlap * w) or None
+                    inners[li] = inner_of(reg)
 
         walls, fill, anchors, atomic, mono, iron_paths, bridges = layer_paths(
             regions, li, w, wall_loops, filler, density, z, overlap, anchor,

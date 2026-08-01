@@ -15,11 +15,14 @@ that runs straight into the part through a single line-wide lead-in -- so the
 nozzle is primed and the flow steady before the first wall, with no retraction
 in between, and the skirt plucks off at the one point it touches.
 """
+import pathlib
 import sys
 import numpy as np
 import trimesh
 
-sys.path.insert(0, "/home/ivy/projects/cursive")
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+# the repo directory is still named `oneline`; an absolute path to
+# `projects/cursive` was hard-coded here and no example could run.
 from cursive import machine, emit_route          # noqa: E402
 from cursive.emit import centre_on_bed           # noqa: E402
 from cursive.fill.adaptive import FillAdaptive   # noqa: E402

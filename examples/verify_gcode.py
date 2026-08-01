@@ -14,13 +14,16 @@ of them exists because something got past the others:
  4. Render it and look.
 """
 import re
+import pathlib
 import sys
 
 import numpy as np
 import trimesh
 from shapely.geometry import LineString
 
-sys.path.insert(0, "/home/ivy/projects/cursive")
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+# the repo directory is still named `oneline`; an absolute path to
+# `projects/cursive` was hard-coded here and no example could run.
 from cursive import path as P                    # noqa: E402
 from cursive.emit import centre_on_bed           # noqa: E402
 

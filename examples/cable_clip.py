@@ -23,12 +23,15 @@ it droops and everyone can see it.
 
 No brim -- a two-loop skirt runs into the part instead, and plucks off.
 """
+import pathlib
 import sys
 
 import numpy as np
 import trimesh
 
-sys.path.insert(0, "/home/ivy/projects/cursive")
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+# the repo directory is still named `oneline`; an absolute path to
+# `projects/cursive` was hard-coded here and no example could run.
 from cursive import machine, emit_route          # noqa: E402
 from cursive.emit import centre_on_bed           # noqa: E402
 from cursive.fill.adaptive import FillAdaptive   # noqa: E402

@@ -51,7 +51,43 @@ class Role(str, Enum):
     INTERNAL_BRIDGE = "Internal bridge infill"
 
 
-def classify(regions, i, top_shell=4, bottom_shell=3, eps=1e-6):
+def printable(geom, spacing):
+    """Drop the pieces of `geom` too narrow to be a surface at all.
+
+    Ported from OrcaSlicer, src/libslic3r/Fill/Fill.cpp (`split_surface_fill`,
+    the "merge very small areas" loop): shrink by half a line spacing, and if
+    the piece vanishes it is not filled as its own surface. Orca's own comment
+    on why these appear at all could be about this file --
+
+        "we need to detect any narrow surfaces that might collapse ... such
+         narrow surfaces are often generated ... as a result of the
+         subtraction of the combinable area from the layer infill area, which
+         leaves small areas near the perimeters"
+
+    -- and `classify` is nothing BUT subtraction of neighbouring layers, so it
+    manufactures them by the layer. A ring 0.09 mm across is not a top
+    surface; you cannot lay a 0.42 mm bead in it. Left in, the skin router
+    spent 5,263 mm of extruded path walking around a 16 mm^2 hairline that
+    needed 45. Measured on the coupon, both numbers.
+
+    A piece that survives the shrink is returned WHOLE, not shrunk -- a real
+    surface with a hairline fused to its edge keeps the hairline, which is
+    right: it gets filled as part of the surface next to it.
+    """
+    if geom is None or geom.is_empty or spacing is None or spacing <= 0:
+        return geom
+    parts = [geom] if geom.geom_type == "Polygon" else [
+        g for g in getattr(geom, "geoms", []) if g.geom_type == "Polygon"]
+    keep = [p for p in parts if not p.buffer(-spacing * 0.5).is_empty]
+    if not keep:
+        return None
+    if len(keep) == len(parts):
+        return geom
+    from shapely.geometry import MultiPolygon
+    return keep[0] if len(keep) == 1 else MultiPolygon(keep)
+
+
+def classify(regions, i, top_shell=4, bottom_shell=3, eps=1e-6, spacing=None):
     """Split layer `i`'s infill region into Orca's four surface kinds.
 
     `regions` is the list of per-layer infill regions (walls already removed);
@@ -85,8 +121,8 @@ def classify(regions, i, top_shell=4, bottom_shell=3, eps=1e-6):
         d = reg.difference(o)
         return None if d.is_empty else d
 
-    top = missing(i + 1)
-    bottom = missing(i - 1)
+    top = printable(missing(i + 1), spacing)
+    bottom = printable(missing(i - 1), spacing)
 
     shell = None
     for k in range(1, max(int(top_shell), 0) + 1):
@@ -103,13 +139,17 @@ def classify(regions, i, top_shell=4, bottom_shell=3, eps=1e-6):
             out[name] = geom
             external = geom if external is None else external.union(geom)
 
+    covered = external
     if shell is not None and not shell.is_empty:
         s = shell if external is None else shell.difference(external)
-        if not s.is_empty and s.area > eps:
+        s = printable(s, spacing)
+        if s is not None and not s.is_empty and s.area > eps:
             out[SOLID] = s
-        covered = shell
-    else:
-        covered = external
+            # only what we actually kept counts as covered -- a piece dropped
+            # for being too narrow falls through to SPARSE rather than leaving
+            # a void, which is Orca's disposal for it too ("merge very small
+            # areas ... to the normal infill")
+            covered = s if covered is None else covered.union(s)
 
     rest = reg if covered is None else reg.difference(covered)
     if rest is not None and not rest.is_empty and rest.area > eps:
