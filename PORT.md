@@ -247,9 +247,31 @@ i.e. the ridge runs ALONG the shape rather than diving into a corner. The
 Voronoi of any polygon has a spur into every convex corner and those spurs are
 not wall -- an obtuse corner fails the test, which is the intent.
 
-Remaining for Phase 3: transitions (`generateTransitionMids` /
-`filterTransitionMids` / `generateTransitionEnds` / `applyTransitions`), then
-`generateToolpaths`.
+**Stage B DONE: `generateTransitionMids`.** Where along the skeleton the bead
+count changes. Verified on the wedge against positions computed by hand -- all
+five transitions found, worst error **0.014 mm** across positions spanning 8 to
+50 mm, and that residual is not error but the real difference between
+inscribed-circle thickness and perpendicular width on a taper.
+
+| n->n+1 | thickness | x measured | x predicted | err |
+|---|---|---|---|---|
+| 1->2 | 0.765 | 8.427 | 8.423 | +0.004 |
+| 2->3 | 1.283 | 20.372 | 20.365 | +0.007 |
+| 3->4 | 1.665 | 29.201 | 29.192 | +0.009 |
+| 4->5 | 2.183 | 41.146 | 41.135 | +0.012 |
+| 5->6 | 2.565 | 49.975 | 49.962 | +0.014 |
+
+**A porting trap worth naming, because it will recur in the rest of Arachne.**
+The C++ simply SKIPS edges where `start_R > end_R`, because its graph is a
+half-edge structure and the uphill twin always exists. We store each edge once,
+so transcribing the skip literally silently discarded every edge whose stored
+direction happened to run downhill -- on the wedge that was all of them, and the
+first run reported zero transitions rather than failing. Orient, do not skip.
+Anywhere Arachne relies on twin half-edges, the literal transcription is wrong.
+
+Remaining for Phase 3: `filterTransitionMids`, `generateTransitionEnds` /
+`applyTransitions` (spreading each change over a transition length so a bead
+grows in rather than appearing), then `generateToolpaths`.
 
 **Load-bearing now, not optional** — see the scope cut above: solid surfaces
 are filled concentrically by our own walk, and concentric fill is exactly what

@@ -181,3 +181,73 @@ def build(polygon, strategy=None, transitioning_angle=math.radians(50.0)):
 def _pt(p):
     from shapely.geometry import Point
     return Point(float(p[0]), float(p[1]))
+
+
+class Transition:
+    """Where along a skeleton edge the bead count changes.
+
+    `SkeletalTrapezoidation::TransitionMiddle`. The wall does not jump from n
+    beads to n+1 at a point -- Arachne spreads the change over a transition
+    length so the new bead grows in rather than appearing. This records the
+    MIDDLE of that change; the ends come later.
+    """
+
+    __slots__ = ("edge", "pos", "lower_bead_count", "mid_r")
+
+    def __init__(self, edge, pos, lower_bead_count, mid_r):
+        self.edge = edge                        # index into Skeleton.edges
+        self.pos = pos                          # mm along the edge from `from`
+        self.lower_bead_count = lower_bead_count
+        self.mid_r = mid_r                      # distance-to-boundary there
+
+    def point(self, sk):
+        i, j = sk.edges[self.edge]
+        a, b = sk.verts[i], sk.verts[j]
+        L = float(np.hypot(*(b - a)))
+        t = 0.0 if L < 1e-12 else self.pos / L
+        return a + (b - a) * t
+
+    def __repr__(self):
+        return (f"<Transition {self.lower_bead_count}->"
+                f"{self.lower_bead_count + 1} at r={self.mid_r:.3f}>")
+
+
+def transition_mids(sk, strategy):
+    """`generateTransitionMids`, transcribed.
+
+    Only central edges running from a LOWER distance-to-boundary to a higher
+    one are considered. The C++ can simply SKIP `start_R > end_R` because its
+    graph is a half-edge structure and the uphill twin always exists. We store
+    each edge once, so skipping would silently drop every edge whose stored
+    direction happens to run downhill -- which on the wedge was all of them,
+    and the first run found zero transitions. Orient instead of skip.
+
+    The position is a straight linear interpolation: the distance-to-boundary
+    varies linearly along a Voronoi edge, so the point where it reaches the
+    transition thickness is found by proportion, not by search.
+    """
+    out = []
+    for k, (i, j) in enumerate(sk.edges):
+        if not sk.central[k]:
+            continue
+        if sk.dist[i] > sk.dist[j]:
+            i, j = j, i                 # orient uphill; see the note above
+            flipped = True
+        else:
+            flipped = False
+        start_r, end_r = sk.dist[i], sk.dist[j]
+        if start_r == end_r:
+            continue
+        sb, eb = sk.bead_count[i], sk.bead_count[j]
+        if sb < 0 or eb < 0 or sb == eb:
+            continue
+        edge_size = float(np.hypot(*(sk.verts[j] - sk.verts[i])))
+        for c in range(int(sb), int(eb)):
+            mid_r = strategy.transition_thickness(c) / 2.0
+            mid_r = min(max(mid_r, start_r), end_r)
+            denom = end_r - start_r
+            mid_pos = edge_size * (mid_r - start_r) / denom if denom else 0.0
+            # positions are stored measured from the edge's OWN start vertex
+            out.append(Transition(k, edge_size - mid_pos if flipped else
+                                  mid_pos, c, mid_r))
+    return out
