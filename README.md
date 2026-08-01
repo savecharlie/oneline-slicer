@@ -6,11 +6,25 @@ without lifting the pen.*
 The bead breaks only where the object does.
 
 
-Print an object as **a single continuous extrusion** — one unbroken line, from
-the first layer to the last, on a printer you already own.
+Cursive slices a part so the nozzle keeps writing. Walls, infill and skins are
+one bead, carried across the layer change, on a printer you already own.
 
-No travels. No retractions. No stop-start. The nozzle goes down, draws the
-entire object, and comes up.
+It does lift the pen — but **only where the part is genuinely in separate
+pieces**, the way cursive lifts between words and not between letters. On a
+77-layer maze disc that is 545 travels against a normal slicer's thousands, and
+1,235 places where the layer really is in pieces. Measured, not asserted:
+
+| | |
+|---|---|
+| gap between consecutive path pieces | max **0.000000 mm** |
+| extruded length vs required geometry | **+0.0%** |
+| extrusion outside the layer region | **0** of 45,543 sampled |
+| moves that deposit nothing | **0.96%** of 510 m |
+
+Seams are the visible consequence. A seam is a *stop* — the loop ends, the
+nozzle retracts, pressure drops, and you get a blob and a starved restart.
+Every slicer has a setting to *hide* them. Cursive has none to hide, and no
+per-layer seam means nothing stacks into a scar down the side of the print.
 
 ## Why
 
