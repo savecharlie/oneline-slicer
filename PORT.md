@@ -809,9 +809,44 @@ So detection beats blind alternation -- and it is a second-order fix on a
 first-order problem. **Only 25% of that region has anything beneath it and the
 worst span is 14 mm.** No angle rescues a 14 mm bridge. The direction is worth
 having; what actually needs solving is that there is not enough material under
-the first solid layer. Next question to answer: what Orca does about THAT --
-`internal bridge` as a distinct surface type with its own flow and speed, and
-whether their infill densifies under solid surfaces.
+the first solid layer.
+
+**And that is a whole surface type we did not have.** Reading their emitted
+gcode by feature tag:
+
+    13  Sparse infill
+    14  Internal Bridge          <- one layer whose only job is to span
+    15  Internal solid infill
+    16  Internal solid infill
+    17  Top surface
+
+They do not beat a 14 mm bridge with a cleverer angle. **They spend a layer
+building a floor**, and the two solid layers and the top surface then land on
+solid ground. Our first solid layer was trying to be a bridge and a skin at
+once, which it cannot be.
+
+**Built.** A solid region is an internal bridge exactly where the layer below
+was SPARSE. It gets its own line width (0.45, from their measured E/mm), its
+own flow (`internal_bridge_flow` 1.1 -- more mass so it holds its own weight),
+its own speed (`internal_bridge_speed` 150% of 20 = 30 mm/s), and its angle
+from the detector above, aimed with an anchor map built from the layer below's
+ACTUAL toolpaths.
+
+| | bridge layer | above it: unsupported | worst span |
+|---|---|---|---|
+| Orca | 14 | 3.3% | 0.55 mm |
+| **ours** | **14** | **0.7%** | **0.13 mm** |
+
+Same layer index, found independently. From **25% supported with 14 mm spans**
+to **99.3% supported with 0.13 mm**. Our bridge path came to 2,254 mm against
+their 2,281 -- within 1%, which is the classification agreeing with theirs.
+
+Better than Orca here, and for a reason rather than by luck: their anchor map
+is inferred from the layer below's surfaces, ours is the toolpaths we actually
+generated, so the bridge lines are aimed at where the plastic really is.
+
+**Ivy found this from the printed part, not from any measurement.** She had the
+coupon in her hand.
 
 ## Phase 5 — integration
 

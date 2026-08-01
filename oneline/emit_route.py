@@ -29,12 +29,19 @@ from shapely.geometry import LineString
 
 from . import path as P
 from . import route as R
+from . import bridge as BR
 from .fill import dispatch as D
 from .machine import render_preamble
 from .fill.base import fill_boundary
 from .fill.solid import FillSolid, FillIroning
 
 MAX_CONNECT = 3.0
+#: Orca internal_bridge_flow = 1.1 -- MORE material, so it holds its own
+#: weight across the gap instead of thinning and snapping
+BRIDGE_FLOW = 1.1
+#: internal_bridge_speed = 150% of bridge_speed 20 -> 30 mm/s, measured in
+#: their emitted gcode
+BRIDGE_SPEED = 30.0
 
 
 def _e_per_mm(width, layer, machine):
@@ -56,6 +63,13 @@ def _e_per_mm(width, layer, machine):
     area = np.pi * (machine.s["filament_diameter"] / 2) ** 2
     mm3 = layer * (width - layer * (1.0 - 0.25 * np.pi))
     return max(mm3, 1e-9) * machine.s["flow"] / area
+
+
+def BRIDGE_WIDTH_OF(w):
+    """Bridge line width. Orca's measured E/mm on the internal-bridge layer
+    works back to ~0.45 mm at 110% flow -- wider than the 0.42 skin, because a
+    bridge needs mass to hold its own weight across the gap."""
+    return 0.45 if w >= 0.45 else w
 
 
 def _in_order(strips):
@@ -92,7 +106,7 @@ def solid_fill(region, w, filler, z, layer_id):
 
 def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
                 z=0.0, overlap=1.5, anchor=True, top_shell=4, bottom_shell=3,
-                inners=None, iron=False, top_w=None):
+                inners=None, iron=False, top_w=None, below_paths=None):
     """Everything this layer must print, as polylines ready for the router.
 
     `overlap` is in line widths and it is not a free parameter -- it was swept.
@@ -128,12 +142,50 @@ def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
         if g is not None and not g.is_empty:
             solid = g if solid is None else solid.union(g)
 
+    # INTERNAL BRIDGE: solid here, sparse below. This is the layer Ivy spotted
+    # from the printed part -- the first solid course over infill is spanning
+    # air between strands, and if it tries to be a skin at the same time it
+    # sags and everything above inherits it.
+    #
+    # Orca's stack on the same coupon:
+    #     13 Sparse infill
+    #     14 Internal Bridge      <- one layer whose only job is to span
+    #     15 Internal solid infill
+    #     16 Internal solid infill
+    #     17 Top surface
+    #
+    # Measured from their gcode: by layer 15 only 3% is unsupported, worst span
+    # 0.55 mm. Ours, with no bridge layer: 25% supported, worst span 14 mm.
+    # They do not beat a 14 mm bridge with a better angle -- they SPEND A LAYER
+    # building a floor, and everything above lands on solid ground.
+    bridge = None
+    if i > 0 and inners[i - 1] is not None:
+        prev = D.classify(inners, i - 1, top_shell=top_shell,
+                          bottom_shell=bottom_shell)
+        sparse_below = prev.get(D.SPARSE)
+        if sparse_below is not None and not sparse_below.is_empty:
+            for g in (top, solid):
+                if g is None or g.is_empty:
+                    continue
+                b = g.intersection(sparse_below)
+                if not b.is_empty and b.area > w * w:
+                    bridge = b if bridge is None else bridge.union(b)
+    if bridge is not None and not bridge.is_empty:
+        if top is not None:
+            top = top.difference(bridge)
+            if top.is_empty:
+                top = None
+        if solid is not None:
+            solid = solid.difference(bridge)
+            if solid.is_empty:
+                solid = None
+
     # Anchor EVERY kind of fill, not just sparse. Solid skin is hundreds of
     # separate parallel lines, so it has by far the most loose ends of
     # anything on the layer -- leaving it unanchored took the coupon from 72
     # zero-flow moves to 1,435. Anchoring is what turns a loose end from an
     # odd-degree T-junction into part of the walk.
-    fill, anchors, atomic, mono, iron_paths = [], [], [], [], []
+    fill, anchors, atomic, mono, iron_paths, bridges = [], [], [], [], [], []
 
     def add(region, paths, keep_order=False, monotonic=False):
         if not paths:
@@ -150,6 +202,21 @@ def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
 
     if solid is not None and not solid.is_empty:
         add(solid, solid_fill(solid, w, filler, z, i), keep_order=True)
+    if bridge is not None and not bridge.is_empty and below_paths is not None:
+        anch = BR.anchors_from_paths(below_paths, w)
+        bw = BRIDGE_WIDTH_OF(w)
+        ang, worst, _st = (BR.detect_angle(bridge, anch, bw)
+                           if anch is not None else (0.0, 0.0, {}))
+        sf = FillSolid(bw, filler.layer_height if filler else 0.2)
+        for poly in (bridge.geoms if bridge.geom_type == "MultiPolygon"
+                     else [bridge]):
+            if poly.is_empty or poly.area < w * w:
+                continue
+            bridges.extend(sf.fill(poly, density=1.0, z=z, layer_id=i,
+                                   solid=True, angle=ang or 0.0,
+                                   fixed_angle=True))
+        bridges = _in_order(bridges)
+
     if top is not None and not top.is_empty:
         # the VISIBLE surface gets its own line width -- finer beads, shallower
         # ridges. Orca's profile asks for 0.42 here against 0.60 for the outer
@@ -170,7 +237,7 @@ def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
     sparse = cls.get(D.SPARSE)
     if sparse is not None and not sparse.is_empty:
         add(sparse, filler.fill(sparse, density=density, z=z, layer_id=i))
-    return walls, fill, anchors, atomic, mono, iron_paths
+    return walls, fill, anchors, atomic, mono, iron_paths, bridges
 
 
 def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
@@ -198,6 +265,7 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
     st = dict(layers=nlayers, runs=0, travels=0, retrace_mm=0.0,
               retrace_moves=0, filament_mm=0.0, extruded_mm=0.0)
     pos = None
+    prev_paths = None
 
     # Surface classification needs the layer ABOVE and BELOW, so the whole
     # stack is sliced before anything is emitted.
@@ -214,9 +282,10 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
         if reg is None or reg.is_empty:
             continue
 
-        walls, fill, anchors, atomic, mono, iron_paths = layer_paths(
+        walls, fill, anchors, atomic, mono, iron_paths, bridges = layer_paths(
             regions, li, w, wall_loops, filler, density, z, overlap, anchor,
-            top_shell, bottom_shell, inners, iron, s.get('top_width'))
+            top_shell, bottom_shell, inners, iron, s.get('top_width'),
+            prev_paths)
         paths = list(walls) + list(fill) + list(anchors)
         if brim and li == 0:
             # brim_rings returns (level, ring) tuples, like rings_of
@@ -237,6 +306,7 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
                 return True
             return bool(_reg.covers(LineString([a, b])))
 
+        prev_paths = list(paths) + list(atomic) + list(mono) + list(bridges)
         runs, _ = R.walk(paths, start=pos, legal=legal,
                          turn=True, swerve_r=w / 2, atomic=atomic)
         runs = R.stitch(runs)
@@ -322,6 +392,38 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
         # it can be extruded like any other connector. Where it cannot, we
         # travel -- and on the one layer anyone actually looks at, that is the
         # right way round.
+        # --- internal bridge: build the floor before anything stands on it ---
+        if bridges:
+            bw = BRIDGE_WIDTH_OF(w)
+            epm_b = _e_per_mm(bw, layer, machine) * BRIDGE_FLOW
+            f_b = int(BRIDGE_SPEED * 60)
+            for strip in bridges:
+                strip = np.asarray(strip, float)
+                if len(strip) < 2:
+                    continue
+                st["travels"] += 1
+                g.extend([f"G1 E-{retract:.3f} F1800",
+                          f"G1 Z{z + zoff + hop:.3f}",
+                          f"G1 X{strip[0][0]:.3f} Y{strip[0][1]:.3f} F{f_travel}",
+                          f"G1 Z{z + zoff:.3f}",
+                          f"G1 E{retract:.3f} F1800"])
+                g.append("; FEATURE: Internal Bridge")
+                g.append(f"; LINE_WIDTH: {bw}")
+                seg = np.linalg.norm(np.diff(strip, axis=0), axis=1)
+                carry, cur_f = 0.0, None
+                for (x, y), dd in zip(strip[1:], seg):
+                    carry += dd
+                    if carry < 0.02:
+                        continue
+                    e = carry * epm_b
+                    st["filament_mm"] += e
+                    st["bridge_mm"] = st.get("bridge_mm", 0.0) + carry
+                    carry = 0.0
+                    g.append(f"G1 X{x:.3f} Y{y:.3f} E{e:.5f}"
+                             + (f" F{f_b}" if f_b != cur_f else ""))
+                    cur_f = f_b
+                pos = strip[-1]
+
         w_top = s.get("top_width") or w
         epm_top = _e_per_mm(w_top, layer, machine)
         for strip in mono:

@@ -71,7 +71,12 @@ def parse(path):
             # the expected filament by a mile -- it reported -25.66% on a file
             # that was correct. Track its path length separately.
             d = float(np.hypot(x - px, y - py))
-            if f_now == "Ironing":
+            if f_now == "Internal Bridge":
+                # bridges run at 110% flow -- more mass so they hold their own
+                # weight across the gap
+                k = w_now[0] or 0.45
+                per_w[k] = per_w.get(k, 0.0) + d * 1.10
+            elif f_now == "Ironing":
                 iron_len[0] += d
             else:
                 k = w_now[0] or 0.6
