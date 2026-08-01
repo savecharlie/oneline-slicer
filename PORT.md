@@ -320,6 +320,37 @@ not dismissed". Anchoring is not a quality nicety: pairing the infill ends along
 the wall IS the parity fix above, and therefore the mechanism that makes one
 continuous line possible. Promote it out of the debt list and into Phase 5.
 
+## Route Inspection walk — BUILT and measured (Jul 31)
+
+`oneline/route.py`. node -> connect components -> fix parity -> Euler circuit.
+
+Driven on a real maze-disc layer, 3 wall loops + adaptive cubic at 15%
+(4,733 mm of required geometry, 6 wall rings and 43 infill segments):
+
+| | |
+|---|---|
+| gap between consecutive pieces | **max 0.000000 mm** |
+| extruded vs required | **+0.0%** — every edge covered exactly once |
+| connectors needed | **0** — the walls already joined the infill's 6 islands |
+| parity | 43 pairs, 251 mm of zero-flow retrace (5.3%) |
+| time | 0.4 s for the layer |
+
+Two things the numbers say that are worth keeping:
+
+* **The walls do the connecting for free.** The infill alone came out in 6
+  components; add the wall rings and the whole layer is 1. Not a single
+  invented connector.
+* **The 251 mm is optimal, not merely acceptable.** It comes from a
+  minimum-weight perfect matching over shortest paths, so no ordering of this
+  geometry does better. Reducing it further means changing *where infill lines
+  end* — i.e. anchoring — not smarter routing.
+
+**Honest caveat.** This is one continuous *path*, not one unbroken *bead*: the
+flow stops 43 times to retrace wall it has already laid. That is still far
+better than 43 retractions — no retract, no z-hop, the nozzle never lifts and
+never strings — but it is not the same claim, and the pictures should not be
+described as if it were. Picture: `examples/out/route_walk.png`.
+
 ## Phase 5 — integration
 
 - [ ] Route infill + supports + walls through one spanning-tree walk per layer
