@@ -20,29 +20,43 @@ Named by Ivy. **Spandrel is the studio; Cursive is what the studio made.**
 
 ---
 
-## STOP — the one thing that is broken right now
+## The skin over-extrusion — FIXED, Aug 1 (`d1ffe81`, `f1cb65f`)
 
-**The cursive skin over-extrudes 3.5× when wired into the pipeline.**
+Two causes, neither visible to `verify_gcode.py`, which PASSed throughout.
 
-`cursive/fill/skin.py` is correct in isolation (tested, one stroke per region,
-0 mm outside). Wired into `emit_route.solid_fill` it produces **84,901 mm of
-0.42 path** where the old fill produced ~4,000, and total filament went
-1,600 → 5,531 mm.
+1. **`inners` was spelled out twice.** The stack is built with an inset of
+   `0.5*w + overlap*spacing`; dimensional compensation rebuilt one layer's
+   inner with `overlap*w` — 0.21 mm apart, mutated in place mid-loop. So every
+   compensated layer's infill region was wider than its neighbours', and
+   `classify`, which is nothing but difference-of-neighbours, read the hairline
+   as a TOP SURFACE on every middle layer of a straight prism. Now one
+   `inner_of()` called from both places.
+2. **`classify` called a 0.3 mm ring a surface.** Ported Orca's own disposal
+   (`Fill.cpp`, "merge very small areas that is smaller than a single line
+   width"): shrink a piece by half a line spacing and if it vanishes it is not
+   a surface — it falls through to sparse. See `dispatch.printable`.
 
-**And `verify_gcode.py` said PASS.** It checks emitted E against
-path × width × layer, both derived from the same assumption, so it cannot see
-a wrong premise — only an inconsistency. Do not trust a PASS on its own.
+Then, found while measuring that: **a 45° sweep is the wrong instrument for a
+ribbon.** On a real ~1,000 mm² skin the pen's walk between rows is 17–20% of
+the path — the honest price of not lifting. On layer 3's 98 mm² shell ring it
+was **95%**. Orca splits this case too (`detect_narrow_internal_solid_infill`
+→ `split_solid_surface` → `ipConcentricInternal`), and so does `skin.fill` now:
+opening-by-one-spacing is the core and gets swept, the rest gets rings. A
+ribbon thinner than one bead gets a single centreline bead, with
+`beading.BeadingStrategy` deciding how many and how wide.
 
-Where to look first:
-- how many layers actually get a solid region (`dispatch.classify`) — on the
-  maze disc nearly every layer is solid because every corridor ceiling is a top
-  surface; check whether the same is happening on the coupon
-- the `spacing` handed to `SKIN.stroke` — it is `bead_spacing(w, layer_h)`, and
-  `w` differs between top (0.42) and internal solid (0.6)
-- coverage in isolation was already 119–131%; that is expected (lines are
-  0.42 wide at 0.36 spacing) but check it is not compounding
+    filament (coupon)   5,531 → 1,748 mm
+    layer 3             3,609 mm at 95% walk → 180.3 mm at 0%
+    coverage            100.0% on all seven solid layers, checked independently
+                        of the emitter (buffer the beads, intersect the region)
 
-Last good build before this: commit `f91e07f`.
+`verify_gcode` PASS, 0/8211 sampled moves outside the layer region, filament
+−0.27%. But the PASS is still worth nothing on its own — it checks emitted E
+against path × width × layer, all from the same assumption, so it can see an
+inconsistency and never a wrong premise. The coverage check above is the one
+that is independent; keep using it.
+
+Last good build before all this: `f91e07f`.
 
 ---
 
@@ -65,6 +79,15 @@ Last good build before this: commit `f91e07f`.
 | machine learned from gcode | `machine.py` | widths, speeds, temps, z-offset read from a file it printed |
 
 ### Not done
+- **A width carried PER PATH.** The emitter picks flow per ROLE block — one
+  `_e_per_mm` for solid, one for the bridge, one for the top. So the narrow
+  ribbon's centreline bead goes down at the solid width instead of the 0.545
+  `beading` asked for: 11.3% fat over 360 mm, 2.5 mm of filament against the
+  coupon's 1,748 (0.13% of the whole, but 11% locally on a visible ledge). It
+  shows in the coverage check as layer 3 at 110.1% where every other layer is
+  105%. This is **the next thing**, and it is not new architecture — the bridge
+  and top surfaces already get their own width-tagged block; this is one more of
+  the same. It is also half of what Arachne needs downstream.
 - **Arachne toolpath generation.** Skeleton/bead counts/transitions/half-edge
   graph all verified. `generateToolpaths` — the trapezoidation walk — is NOT
   ported. **THREE shortcut attempts have failed**, the last one clipping offset
@@ -101,7 +124,13 @@ Last good build before this: commit `f91e07f`.
   all of them by looking at parts while every number said fine.
 - **A self-consistent check cannot catch a wrong premise.** Filament matched
   path because both came from the same bad bead model. This has now bitten
-  three times, most recently on the skin above.
+  FOUR times. The escape is a check whose two sides come from different
+  places: for a fill, buffer the laid beads by half a width and intersect
+  with the region it was asked to fill. Geometry in, geometry out, the
+  emitter's arithmetic nowhere in it.
+- **A number written twice will disagree with itself.** The whole phantom-
+  surface bug was one inset expression typed out in two functions. Not a
+  typo — both were plausible. Give it a name and call the name.
 - **`h·(1 − π/4)` appears TWICE and both must be right together:** flow
   (`h·(w − h(1−π/4))`, not `w·h` — we over-extruded 14% for a day) and spacing
   (`w − h(1−π/4)`, not `w` — a 0.06 mm trench between every bead). Fixing one
