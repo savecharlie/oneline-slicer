@@ -325,7 +325,8 @@ def verify(paths, region, w):
     return worst, nlong, outside
 
 
-def skirt_lead_in(region, w, loops=2, gap=2.0, lead=None, target_pt=None):
+def skirt_lead_in(region, w, loops=2, gap=2.0, lead=None, target_pt=None,
+                  enter_from=None):
     """A skirt that is the BEGINNING of the part's bead, not a separate loop.
 
     Ivy's design. A normal skirt is a detached ring: you print it, retract,
@@ -372,12 +373,57 @@ def skirt_lead_in(region, w, loops=2, gap=2.0, lead=None, target_pt=None):
                 if inner.geom_type == "MultiPolygon" else inner)
     target = np.asarray(tgt_poly.exterior.coords, float)
 
+    # START AT THE FRONT, between the part and the purge.
+    #
+    # Ivy: "make sure the skirt starts between the part and the extrusion it
+    # makes on the front of the plate. it carries strings over and part of the
+    # purpose of the skirt is to be a barrier to that."
+    #
+    # Measured off an emitted file: the A1 draws its purge lines across the
+    # FRONT of the plate, at y = -0.5 and y = 1.0, x from 108 to 153. The
+    # nozzle then climbs from there to the part, and whatever it is trailing
+    # gets laid over everything between. The outermost skirt ring is the
+    # barrier that stops it -- but only if the nozzle MEETS it first, so the
+    # ring has to begin at its front-most point rather than at whatever vertex
+    # shapely happened to put first in the ring's coordinate list.
+    #
+    # `enter_from` is where the nozzle is coming FROM. Default is straight off
+    # the front of the bed, which is where every purge on this machine ends.
+    ring0 = rings[0]
+    src = (np.asarray(enter_from, float) if enter_from is not None
+           else np.array([ring0[:, 0].mean(), -10.0]))
+    closed = np.allclose(ring0[0], ring0[-1])
+    body = ring0[:-1] if closed else ring0
+    j = int(np.argmin(((body - src) ** 2).sum(1)))
+    body = np.roll(body, -j, axis=0)
+    rings[0] = np.vstack([body, body[:1]]) if closed else body
+
     out = rings[0]
-    for nxt in rings[1:]:
+    for idx, nxt in enumerate(rings[1:], start=1):
         # step inward at the closest pair, so the two loops join without a jump
         d = np.hypot(*(nxt[:, None, :] - out[None, -1, :]).T)
         j = int(np.argmin(d))
-        out = np.vstack([out, np.roll(nxt[:-1], -j, axis=0), nxt[j:j + 1]])
+        body = np.roll(nxt[:-1], -j, axis=0)
+        if target_pt is not None and idx == len(rings) - 1:
+            # The LAST ring is the one that adapts. Two constraints pull in
+            # opposite directions: the outer ring must BEGIN at the front (it
+            # is the string barrier and the nozzle has to meet it first), and
+            # the path must END where the part's bead begins (or the layer is
+            # two beads). A closed loop ends where it starts, so both cannot
+            # hold on the same ring -- so the outer ring stays whole and
+            # front-started, and this inner priming loop is walked only as far
+            # as the point nearest the part's start. It goes the LONG way
+            # round, so almost all of it is still laid.
+            tgt = np.asarray(target_pt, float)
+            m = int(np.argmin(((body - tgt) ** 2).sum(1)))
+            n = len(body)
+            fwd = body[:m + 1]
+            back = np.vstack([body[:1], body[1:][::-1]])
+            bm = int(np.argmin(((back - tgt) ** 2).sum(1)))
+            back = back[:bm + 1]
+            out = np.vstack([out, fwd if len(fwd) >= len(back) else back])
+            continue
+        out = np.vstack([out, body, nxt[j:j + 1]])
 
     # Single lead-in. Land it where the part's walk actually BEGINS, not
     # merely on the wall somewhere: those are different points, and the
@@ -386,16 +432,7 @@ def skirt_lead_in(region, w, loops=2, gap=2.0, lead=None, target_pt=None):
     # nozzle lifted to cross it. A skirt whose whole purpose is to arrive
     # primed and unbroken cannot end with a hop.
     if target_pt is not None:
-        tgt = np.asarray(target_pt, float).reshape(1, 2)
-        # roll the last ring so it FINISHES nearest the walk's start, then
-        # step in -- otherwise the lead-in is short but the skirt ended on the
-        # far side of the part and the saving is imaginary
-        ring = out
-        d0 = np.hypot(*(ring[:, None, :] - tgt[None, 0, :]).T)
-        j0 = int(np.argmin(d0))
-        out = np.vstack([ring[:1], np.roll(ring[1:-1], -(j0 - 1), axis=0),
-                         ring[j0:j0 + 1]]) if len(ring) > 3 else ring
-        return np.vstack([out, tgt])
+        return np.vstack([out, np.asarray(target_pt, float).reshape(1, 2)])
 
     # otherwise, the point of the last ring nearest the part
     d = np.hypot(*(target[:, None, :] - out[None, -1, :]).T)
