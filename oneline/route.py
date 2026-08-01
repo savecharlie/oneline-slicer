@@ -270,7 +270,8 @@ def circuit(G, start=None):
     return out
 
 
-def walk(paths, start=None, legal=None, limit=float("inf")):
+def walk(paths, start=None, legal=None, limit=float("inf"),
+         turn=True, swerve_r=0.0):
     """The whole pipeline: node, connect, fix parity, walk.
 
     Returns (runs, stats) where runs is a list of (Nx2 points, kind).
@@ -287,7 +288,18 @@ def walk(paths, start=None, legal=None, limit=float("inf")):
 
     G, n_conn = connect_components(G, legal, limit)
     G, n_pairs, retrace = fix_parity(G)
-    runs = circuit(G, start)
+
+    if turn:
+        src = None
+        if start is not None:
+            sp = (float(start[0]), float(start[1]))
+            src = min(G.nodes, key=lambda n: _dist(n, sp))
+        runs = _turn_circuit(G, src)
+    else:
+        runs = circuit(G, start)
+
+    if swerve_r > 0:
+        runs = swerve(runs, swerve_r, true_crossings(G))
 
     req = sum(d["length"] for _, _, d in G.edges(data=True)
               if d["kind"] == "required")
@@ -296,6 +308,7 @@ def walk(paths, start=None, legal=None, limit=float("inf")):
     return runs, dict(
         nodes=nodes0, edges=edges0, components=comps0, odd=odd0,
         connectors=n_conn, parity_pairs=n_pairs, retrace_mm=retrace,
+        junctions=sum(1 for _, d in G.degree() if d >= 4),
         required_mm=req, added_mm=add,
         overhead=(add / req if req else 0.0), runs=len(runs),
     )
@@ -425,3 +438,195 @@ def _arc(ring, t0, t1):
 
 def _length(a):
     return float(np.linalg.norm(np.diff(a, axis=0), axis=1).sum())
+
+
+# --------------------------------------------------------------------------
+# Swerve: spend the Euler circuit's freedom on not printing twice in one spot
+# --------------------------------------------------------------------------
+#
+# An Euler circuit does not care WHICH incoming edge pairs with which outgoing
+# at a node. Hierholzer will take any pairing. That freedom is worth something
+# physical: pair the edges as two TURNS rather than two straight-throughs and
+# the two traversals hug opposite sides of the junction instead of crossing at
+# its centre. Round the turns and they miss each other almost entirely.
+#
+# Measured on one 4-way lattice node at 60 degrees, bead 0.6 mm:
+#
+#     straight through      0.416 mm2 double-deposited
+#     turn pairing, sharp   0.291  (70%)
+#     turn + swerve W/2     0.032  ( 8%)   <- and the strands still weld
+#     turn + swerve 0.75W   0.000  ( 0%)   <- but they no longer touch at all,
+#                                             and the void grows 35%
+#
+# So W/2, and not a millimetre more: the last 8% is bought by pulling the
+# lattice apart until it stops bonding to itself.
+
+def _edge_dir(geom, node):
+    """Direction pointing AWAY from `node` along this edge, in radians."""
+    g = np.asarray(geom, float)
+    if _key(g[0]) != node:
+        g = g[::-1]
+    for k in range(1, len(g)):
+        v = g[k] - g[0]
+        if np.hypot(*v) > 1e-9:
+            return math.atan2(v[1], v[0])
+    return 0.0
+
+
+def _turn_circuit(G, start=None):
+    """Hierholzer, but at each node leave on the SHARPEST available turn.
+
+    Standard Hierholzer picks an arbitrary unused edge. We pick the one whose
+    outward direction is closest in angle to the edge we arrived on, which is
+    the tightest turn -- and therefore the traversal that stays furthest from
+    the centre of the junction.
+    """
+    import networkx as nx
+
+    src = start
+    if src is None:
+        src = next(iter(G.nodes))
+    unused = {}
+    for u, v, k in G.edges(keys=True):
+        unused.setdefault(u, set()).add((v, k))
+        unused.setdefault(v, set()).add((u, k))
+
+    dirs = {}
+    for u, v, k, d in G.edges(keys=True, data=True):
+        dirs[(u, v, k)] = _edge_dir(d["geom"], u)
+        dirs[(v, u, k)] = _edge_dir(d["geom"], v)
+
+    def pick(v, arrive):
+        opts = unused.get(v)
+        if not opts:
+            return None
+        if arrive is None:
+            return next(iter(opts))
+        a = dirs[(v, arrive[0], arrive[1])]
+        best, bestd = None, None
+        for (u, k) in opts:
+            if (u, k) == arrive:
+                continue
+            d = abs((dirs[(v, u, k)] - a + math.pi) % (2 * math.pi) - math.pi)
+            if bestd is None or d < bestd:
+                best, bestd = (u, k), d
+        return best if best is not None else next(iter(opts))
+
+    stack = [(src, None)]
+    order = []
+    while stack:
+        v, arrive = stack[-1]
+        nxt = pick(v, arrive)
+        if nxt is None:
+            order.append(stack.pop())
+            continue
+        u, k = nxt
+        unused[v].discard((u, k))
+        unused[u].discard((v, k))
+        if not unused[v]:
+            unused.pop(v, None)
+        if u in unused and not unused[u]:
+            unused.pop(u, None)
+        stack.append((u, (v, k)))
+
+    out = []
+    order.reverse()
+    for i in range(len(order) - 1):
+        v, _ = order[i]
+        u, arrive = order[i + 1]
+        if arrive is None:
+            continue
+        k = arrive[1]
+        d = G[v][u][k]
+        geom = d["geom"]
+        if _key(geom[0]) != v:
+            geom = geom[::-1]
+        out.append((geom, d["kind"]))
+    return out
+
+
+def true_crossings(G, min_gap=30.0):
+    """Degree>=4 nodes that are REAL crossings, not dense-boundary artefacts.
+
+    Not every high-degree node is an X. Where the anchor arcs meet the wall
+    stack, several near-parallel beads share a node, and swerving there drags
+    the bead into its neighbours -- measured, it made overlap WORSE. A real
+    crossing has its incident directions spread out; a boundary stack has two
+    tight clusters. Require every consecutive angular gap to exceed `min_gap`.
+    """
+    out = set()
+    for n, d in G.degree():
+        if d < 4:
+            continue
+        angs = sorted(math.degrees(_edge_dir(dd["geom"], n)) % 360
+                      for _, _, dd in G.edges(n, data=True))
+        if len(angs) < 4:
+            continue
+        gaps = [(angs[(i + 1) % len(angs)] - angs[i]) % 360
+                for i in range(len(angs))]
+        if min(gaps) >= min_gap:
+            out.add(n)
+    return out
+
+
+def swerve(runs, radius, junctions):
+    """Round the walk's turns at `junctions` with an arc of `radius`.
+
+    Trims `radius` off both sides of the corner and replaces it with a circular
+    arc centred on the node, so the bead curves around the junction rather than
+    driving through its middle.
+    """
+    if radius <= 0 or not junctions:
+        return runs
+    out = [(np.asarray(g, float), k) for g, k in runs]
+    for i in range(len(out) - 1):
+        (g0, k0), (g1, k1) = out[i], out[i + 1]
+        if len(g0) < 2 or len(g1) < 2:
+            continue
+        node = _key(g0[-1])
+        if node != _key(g1[0]) or node not in junctions:
+            continue
+        c = g0[-1]
+        a = _trim_end(g0, radius)
+        b = _trim_start(g1, radius)
+        if a is None or b is None:
+            continue
+        t0 = math.atan2(a[-1][1] - c[1], a[-1][0] - c[0])
+        t1 = math.atan2(b[0][1] - c[1], b[0][0] - c[0])
+        d = (t1 - t0 + math.pi) % (2 * math.pi) - math.pi   # short way round
+        n = max(int(abs(d) / 0.35) + 2, 3)
+        arc = np.array([[c[0] + radius * math.cos(t0 + d * t),
+                         c[1] + radius * math.sin(t0 + d * t)]
+                        for t in np.linspace(0, 1, n)])
+        out[i] = (np.vstack([a, arc]), k0)
+        out[i + 1] = (b, k1)
+    return out
+
+
+def _trim_end(g, r):
+    """Cut `r` mm off the end of a polyline, walking back from the end.
+
+    The first version indexed a reversed cumulative-sum with searchsorted and
+    was off by one segment: it returned None whenever the LAST segment was
+    longer than r, which is nearly always. The swerve then silently did
+    nothing, and every measurement came out byte-identical with it on and off
+    -- which is exactly what a no-op looks like if you only read the summary.
+    """
+    g = np.asarray(g, float)
+    seg = np.linalg.norm(np.diff(g, axis=0), axis=1)
+    if seg.sum() <= r * 1.05:
+        return None
+    acc = 0.0
+    for i in range(len(seg) - 1, -1, -1):
+        if acc + seg[i] >= r:
+            need = r - acc                      # into segment i from its end
+            a, b = g[i], g[i + 1]
+            p = b + (a - b) * (need / seg[i])
+            return np.vstack([g[:i + 1], p])
+        acc += seg[i]
+    return None
+
+
+def _trim_start(g, r):
+    t = _trim_end(g[::-1], r)
+    return None if t is None else t[::-1]

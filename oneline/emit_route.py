@@ -114,7 +114,8 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
                 return True
             return bool(_reg.covers(LineString([a, b])))
 
-        runs, _ = R.walk(paths, start=pos, legal=legal)
+        runs, _ = R.walk(paths, start=pos, legal=legal,
+                         turn=True, swerve_r=w / 2)
         runs = R.stitch(runs)
         if not runs:
             continue

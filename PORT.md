@@ -469,10 +469,37 @@ This is not repairing damage we caused. Orca prints adaptive cubic as separate
 crossing lines and eats the full overlap. We can do better *because* we route
 the layer as one walk and therefore know which traversal is the second one.
 
-**To implement:** networkx's `eulerian_circuit` gives no control over pairing,
-so this needs a Hierholzer that takes a pairing rule at each node (prefer the
-turn that most nearly reverses direction), plus arc insertion of radius W/2 at
-every degree>=4 node. Both are contained changes to `route.py`.
+**BUILT** -- `_turn_circuit` (a Hierholzer that leaves on the sharpest
+available turn) and `swerve` (arc of radius W/2 at true crossings), both on by
+default in `emit_route`. Coupon re-verified: PASS, filament -0.01%, 0 moves
+outside the region.
+
+**Result on a real layer, and it is smaller than the bench test promised.**
+Turn pairing works structurally: straight-through crossings fell from **222 of
+341 to 2**, median turn deviation 0 deg -> 60 deg. The swerve then cut
+between-pass overlap from **72.62 mm2 to 57.52 mm2, -21%** -- not the 92% the
+isolated-node raster suggested. The bench model assumed a clean 4-way X with
+long straight approaches; real lattice junctions sit close to their neighbours
+and there is less room to dodge into. Cost: -35 mm of extrusion, i.e. free.
+
+**THREE broken metrics on the way here, all of which said "no effect" or
+"worse".** Recorded because the pattern is the lesson, not the numbers:
+
+1. `_trim_end` indexed a reversed cumsum with `searchsorted` and was off by one
+   segment, returning None whenever the last segment was longer than the trim
+   radius -- i.e. nearly always. The swerve silently did nothing and every
+   reading came back byte-identical with it on and off. **A no-op and a null
+   result look exactly alike in a summary table.**
+2. Whole-layer "double-covered area" counted every polyline's own consecutive
+   segments overlapping at their shared vertex. The swerve adds ~8 vertices per
+   junction, so it manufactured the very artefact being measured and reported
+   +22% when the truth was -21%.
+3. Comparing against the networkx circuit is invalid: with straight-through
+   pairing both passes often belong to ONE stitched polyline, so the
+   neighbourhood holds a single piece and the node is silently skipped -- 82
+   nodes counted instead of 141.
+
+The metric was wrong three times and the geometry was right all three times.
 
 ## Phase 5 — integration
 
