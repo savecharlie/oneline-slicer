@@ -345,6 +345,50 @@ Two things the numbers say that are worth keeping:
   geometry does better. Reducing it further means changing *where infill lines
   end* — i.e. anchoring — not smarter routing.
 
+### Getting to one bead  (Ivy: "what good is being forced to trace the path?")
+
+She was right, and the first version was not good enough. A retrace is motion
+that deposits nothing -- the nozzle traces plastic it already laid. Three fixes,
+each measured on the same maze layer:
+
+| | flow stops | dead motion |
+|---|---|---|
+| Chinese Postman as written | 91 | 658.8 mm |
+| + anchor the loose ends | 4 | 7.4 mm |
+| + split closed loops into arcs | 4 | 2.72 mm |
+| + tune the infill overlap to 1.5·w | **2** | **1.36 mm** |
+
+Out of 4,912 mm printed. **480x less dead motion**, and 0.03% of the path.
+
+1. **Anchoring.** The odd nodes are never interior -- they are loose infill ends
+   at the boundary, each a degree-3 T. Run an arc ALONG the boundary from one
+   loose end to the next and both become degree 4. The arc is not a trick to
+   satisfy the arithmetic: it is `infill_anchor`, and it welds the infill to the
+   wall. Same motion as a retrace, except it prints something.
+2. **Closed loops split into arcs.** A closed ring is one self-edge with ONE
+   node, and a one-node component can only be joined by a bridge. Split it into
+   4 arcs and it can be entered and left at different places.
+3. **Infill overlap.** Fewer separate components means fewer bridges.
+
+**A wrong turn, kept because the measurement killed it.** I tried joining
+components with TWO connectors at distinct nodes, reasoning it made a cycle
+instead of a bridge. It does not: it leaves FOUR odd nodes rather than zero, and
+the parity fix then pays for them through the components. Flow stops doubled,
+4 -> 8. Reverted.
+
+**And the fix I predicted would help made things much worse.** Pushing the
+infill out until it lands exactly ON the innermost wall centreline (inset 2.0·w)
+gave 88 stops and 182 mm dead -- an order of magnitude worse than either
+neighbour in the sweep. Touching the wall converts cleanly-pairable ends into
+T-junctions that anchoring can no longer pair. Predicted the opposite; the sweep
+said no.
+
+**The floor is not zero, and the reason is a theorem.** Genuinely disjoint
+pieces -- the wall rings around the bore, separated by a gap from everything
+else -- must be joined by bridges, and an Euler walk crosses a bridge twice. The
+2 remaining stops are exactly that. The only way past it is geometry, not
+routing.
+
 **Honest caveat.** This is one continuous *path*, not one unbroken *bead*: the
 flow stops 43 times to retrace wall it has already laid. That is still far
 better than 43 retractions — no retract, no z-hop, the nozzle never lifts and
