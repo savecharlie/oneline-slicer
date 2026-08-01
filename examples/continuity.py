@@ -47,7 +47,7 @@ def scan(path):
     for line in open(path):
         if line.startswith("; CHANGE_LAYER"):
             cur = dict(wet=0.0, retrace=0.0, travel=0.0, lifts=0,
-                       dry_moves=0, blocks=[])
+                       dry_moves=0, blocks=[], moves=[])
             layers.append(cur)
             continue
         if cur is None:
@@ -56,7 +56,13 @@ def scan(path):
             feat = line.split(":", 1)[1].strip()
             cur["blocks"].append(feat)
             continue
-        if not line.startswith("G1 "):
+        # G2/G3 are extruding ARCS. Orca emits 481 of them on the coupon and
+        # we emit none, so reading only G1 would credit Orca with 481 stops it
+        # does not have -- an instrument that flatters us is worse than none.
+        # Chord length understates an arc, but at Orca's own resolution of
+        # 0.012 mm the two agree to well under a percent.
+        if not (line.startswith("G1 ") or line.startswith("G2 ")
+                or line.startswith("G3 ")):
             continue
 
         me = re.search(r"E(-?[\d.]+)", line)
@@ -79,20 +85,43 @@ def scan(path):
             continue
 
         d = float(np.hypot(x - px, y - py))
-        if me and float(me.group(1)) > 0:
+        wet = bool(me) and float(me.group(1)) > 0
+        # A layer is only WRITING between its first bead and its last. What
+        # comes before is the approach and what comes after is the machine
+        # parking -- the A1's purge and wipe are at x=-48 and x=267, off the
+        # bed entirely, and counting them as motion over the part put 848 mm
+        # of ending routine into layer 17 and read it as a stop in extrusion.
+        # It is not one. Trim the window to the beads; count the hop BETWEEN
+        # layers separately, because changing Z is a real lift but it is not
+        # the pen stopping mid-word.
+        cur["moves"].append((d, wet, retracted))
+        if wet:
             cur["wet"] += d
-        elif retracted:
-            cur["travel"] += d
-            cur["dry_moves"] += 1
-        else:
-            # on the plate, no flow: a retrace, whatever it is tagged
-            cur["retrace"] += d
-            cur["dry_moves"] += 1
+
+    # keep only the span between the first and last bead of each layer
+    for l in layers:
+        mv = l["moves"]
+        idx = [i for i, (_, w, _) in enumerate(mv) if w]
+        if not idx:
+            l["outside"] = sum(d for d, _, _ in mv)
+            continue
+        lo, hi = idx[0], idx[-1]
+        l["outside"] = sum(d for d, _, _ in mv[:lo] + mv[hi + 1:])
+        for d, w, ret in mv[lo:hi + 1]:
+            if w:
+                continue
+            if ret:
+                l["travel"] += d
+            else:
+                l["retrace"] += d
+            l["dry_moves"] += 1
+        l.pop("moves")
 
     tot = dict(wet=sum(l["wet"] for l in layers),
                retrace=sum(l["retrace"] for l in layers),
                travel=sum(l["travel"] for l in layers),
-               lifts=sum(l["lifts"] for l in layers))
+               lifts=sum(l["lifts"] for l in layers),
+               outside=sum(l.get("outside", 0.0) for l in layers))
     return layers, tot
 
 
@@ -119,6 +148,8 @@ def report(path, per_layer=True):
     print(f"  travel      {tot['travel']:>10.0f} mm   "
           f"({100 * tot['travel'] / moved:.1f}%)")
     print(f"  pen-lifts   {tot['lifts']:>10}")
+    print(f"  (approach, layer changes and the machine's parking, excluded: "
+          f"{tot['outside']:.0f} mm)")
     print(f"\n  CONTINUITY  {c:>9.1f}%   "
           f"of the nozzle's motion over the part is laying plastic")
     return c

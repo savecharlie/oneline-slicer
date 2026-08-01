@@ -327,7 +327,23 @@ def fix_parity(G, allow_trail=True):
     if H.number_of_edges() == 0:
         return G, 0, 0.0
 
-    match = nx.min_weight_matching(H)
+    match = list(nx.min_weight_matching(H))
+
+    # A trail is FREE, so spend it on the pair that costs the most. With more
+    # than two odd nodes every pair but one still has to be duplicated -- but
+    # exactly one pair can be left standing as the walk's two ends, and it
+    # should obviously be the dearest. On the cable clip's layer 12 the
+    # matching wanted 1,408 mm of dry retrace and the single worst pair was
+    # nearly all of it.
+    #
+    # Dropping a pair from the matching leaves precisely two odd nodes, which
+    # is what an Eulerian trail needs -- so this stays correct for any even
+    # number of odd nodes, not just two.
+    ends = None
+    if allow_trail and match:
+        worst = max(match, key=lambda st: H[st[0]][st[1]]["weight"])
+        match.remove(worst)
+        ends = list(worst)
 
     cost = 0.0
     for s, t in match:
@@ -340,6 +356,8 @@ def fix_parity(G, allow_trail=True):
             if _key(geom[0]) != u:
                 geom = geom[::-1]
             G.add_edge(u, v, geom=geom, length=data["length"], kind="retrace")
+    if ends is not None:
+        return G, len(match), cost, ends
     return G, len(match), cost
 
 
