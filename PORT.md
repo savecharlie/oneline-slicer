@@ -159,6 +159,31 @@ The largest, and the one my 150-line generator is a poor imitation of.
 - **Test:** the mushroom's cap prints with no sag; support peels in one piece;
   no branch intersects the model.
 
+**Design input from Ivy (Jul 31): our branches can be thinner than Orca's,
+because we connect them.** Orca's own config names the reason it thickens them
+-- `tree_support_branch_diameter_angle`, default 5 degrees: *"the angle of the
+branches' diameter as they gradually become thicker towards the bottom. An
+angle of 0 will cause the branches to have uniform thickness over their length.
+A bit of an angle can increase stability of the organic support."* That taper
+exists to stop a lone slender branch tipping or buckling.
+
+We thread every support island on a layer into one continuous line, so the
+branches are not independent towers -- they are members of a braced frame, tied
+to their neighbours at *every layer*. Euler's critical load goes as 1/L^2, so
+bracing at 0.2 mm intervals does not improve the buckling margin, it removes
+buckling as the sizing constraint altogether. What is left is plain compression
+and bed adhesion, both far weaker constraints.
+
+Size of the prize, at Orca's own defaults (2 mm organic tip, 5 deg angle,
+20 mm tall branch -> 5.5 mm at the base): frustum 236 mm^3 vs a uniform 2 mm
+cylinder at 63 mm^3, so **~73% less plastic per branch**, and a small footprint
+that peels rather than levers off.
+
+This is a mechanism plus arithmetic, NOT a measurement -- it is a prediction to
+test in Phase 5, not a result. The debt it creates: the connecting strands must
+themselves be self-supporting, and they are what the frame's stiffness depends
+on, so they are structural now and not merely a path convenience.
+
 ## Phase 6 — integration
 
 - [ ] Route infill + supports + walls through one spanning-tree walk per layer
