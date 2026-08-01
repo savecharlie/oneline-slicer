@@ -106,6 +106,23 @@ On a simpler part (44 x 30 x 5 mm slab with a bore, skins and sparse infill):
 
 ### Two consequences worth naming
 
+**Seams — and there is literature on what they cost.** Grübel, Wihanto, Wiese,
+Ghavidelnia, Eberl & Mylo, *"Seams matter: introducing seam-induced defects and
+their structural and mechanical influence in 3D printed thin-walled structures
+and metamaterials"* (2026) took micro-CT to seam voids and then broke things:
+seam-induced voids reduce local cross-sectional area by **more than 36%** -- a
+larger effect than interlayer voids -- and **non-distributed seams cost up to
+32% strength in beams and up to 80% in thin-walled unit cells**. Randomly
+distributed seams, notably, cost nothing measurable.
+
+That is the honest frame for any strength claim here. Against a print with
+ALIGNED seams the mechanism is established and the penalty is large. Against a
+print with randomised seams, the paper says the strength is already recovered,
+so removing seams entirely should be expected to match it rather than beat it.
+We have not measured strength ourselves and will not claim it -- we can only
+point at what the literature says having seams costs, and note that we do not
+have any.
+
 **Seams.** A seam is a stop: the loop ends, the nozzle retracts, pressure drops,
 and you get a blob and a starved restart. That is why seam placement is a
 setting — it hides the artefact rather than removing it. A continuous path has

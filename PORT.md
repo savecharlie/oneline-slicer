@@ -720,6 +720,33 @@ change can improve every metric you were looking at while quietly destroying
 the object, and this is the fourth time tonight it has earned its place.
 Reverted; the region rule remains the correct next step, implemented properly.
 
+## What seams actually cost, from the literature  (Jul 31)
+
+Ivy asked whether parts would be stronger this way. There is a 2026 paper that
+answers it better than we could: Grübel, Wihanto, Wiese, Ghavidelnia, Eberl &
+Mylo, *"Seams matter"*. Micro-CT plus tensile tests with digital image
+correlation:
+
+* seam-induced voids reduce local cross-sectional area by **>36%**, a larger
+  effect than interlayer voids
+* **aligned seams cost up to 32% strength in beams, up to 80% in thin-walled
+  unit cells**
+* **randomly distributed seams cost nothing measurable**
+
+Which splits the answer honestly. Against a normal print with aligned seams the
+mechanism is established and the penalty is large. Against one with randomised
+seams, scattering has already recovered the strength, so we should expect to
+match rather than beat it.
+
+The number that matters for us: the 80% case was thin-walled cellular unit
+cells -- which is exactly what the maze disc is. A lattice of thin walls is the
+geometry class where seams hurt most.
+
+**We are not testing this ourselves.** Ivy's call, and it is right: we have no
+force gauge, so a break test would rank two parts without measuring either, and
+a guess is not evidence. Citing what the literature says seams cost, and noting
+we have none, is both stronger and more honest than a homemade snap test.
+
 ## Phase 5 — integration
 
 - [ ] Route infill + supports + walls through one spanning-tree walk per layer
