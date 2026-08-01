@@ -47,3 +47,9 @@ oneline/fill/dispatch.py
 oneline/fill/crosshatch.py
     <- src/libslic3r/Fill/FillCrossHatch.cpp (Bambu Lab; transform idea
        credited in their header to David Eccles / gringer)
+
+oneline/fill/adaptive.py
+    <- src/libslic3r/Fill/FillAdaptive.cpp, FillAdaptive.hpp
+       (Orca's header credits the idea to @mboerwinkle's work for CuraEngine,
+        issues/381 and PR 401; the triangle/AABB SAT test derives from
+        MathGeoLib, after Ericson, Real-Time Collision Detection pp.169-172)

@@ -166,12 +166,42 @@ done and cost nothing.
 cubic is self-contained and does not touch it. Net ~3,300 lines of C++ we now
 never have to bring across, and the second-largest phase disappears.
 
-- [ ] `Fill/FillAdaptive.cpp` (1,570) → `oneline/fill/adaptive.py`
-      An octree built over the mesh, subdivided where there is surface nearby,
-      so infill is dense near the shell and sparse in the middle. Needs
-      `build_octree`, `adaptive_fill_line_spacing`, the three cubic rotations,
-      `generate_infill_lines_recursive`, and a decision about
-      `connect_lines_using_hooks`.
+- [x] `Fill/FillAdaptive.cpp` (1,570) → `oneline/fill/adaptive.py`
+      An octree over the mesh, subdivided only where a cube actually contains a
+      triangle, so infill is dense against the shell and coarse through the
+      middle. Ported: the corner-standing rotation, `make_cubes_properties`,
+      the exact triangle/AABB separating-axis test, `insert_triangle`, the
+      three 120-degree directions with their three traversal orders, and
+      `generate_infill_lines_recursive` including the wall-addressing that
+      merges a line across adjacent cubes.
+
+      **The rotation is the part that looks arbitrary and is not.**
+      `octree_rot = (5pi/4, 215.264 deg, pi/6)`, and 215.264 = 180 + 35.264,
+      where 35.264 deg = `atan(1/sqrt(2))` is the angle that tips a cube onto a
+      vertex. Standing on a corner is what makes a horizontal slice cut every
+      cube identically at three directions 120 degrees apart, at any height --
+      and it is where the sqrt(3)/sqrt(2)/sqrt(6) in the cube properties come
+      from (body diagonal, face diagonal, corner-to-edge).
+
+      Verified on a 60 mm sphere at 40%, sliced at the equator, local density
+      by annulus: **3.2% through the middle rising monotonically to 30.4% at
+      the shell** -- ten times denser where the surface is. Whole-layer average
+      19% against 40% requested, which is the design, not a shortfall: the
+      request sets the spacing at full subdivision and the interior is
+      deliberately coarser. That is the material adaptive cubic saves.
+      Picture: `examples/out/adaptive_check.png`.
+
+      Cost on the real maze disc (13,636 faces): octree 0.5 s once, then 32 ms
+      per layer, ~2.5 s for all 77 layers.
+
+      **A measurement lesson, logged because it nearly sent me chasing a
+      non-bug.** My first radial check binned each segment by its MIDPOINT, so
+      the long lattice lines spanning the whole sphere dumped their entire
+      length into the centre bin and reported the gradient BACKWARDS. The
+      geometry was right the whole time; the metric was wrong. It was the
+      render that settled it -- exactly the rule written one phase earlier.
+      Measure by clipping into the region, never by classifying a long segment
+      by a single point on it.
 
 **The consequence of dropping Rectilinear, said out loud rather than
 discovered later.** Top, bottom and internal-solid surfaces were going to be
