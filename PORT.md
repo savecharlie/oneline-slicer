@@ -119,7 +119,39 @@ The thing every pattern needs, so it comes before the rest of the patterns.
 
 Same shape as gyroid; each is a self-contained generator.
 
-- [ ] `FillCrossHatch.cpp` (233) — the Orca default for many profiles
+**A bug CrossHatch exposed, which had been in gyroid since Phase 0.** There is a
+split running through Orca's whole Fill directory that is invisible unless you
+go looking for it: some patterns consume the `direction` pair that
+`fill_surface` hands them, and some ignore it and read the raw `this->angle`
+member instead.
+
+| reads | patterns |
+|---|---|
+| `direction.first` | FillLine, FillHoneycomb |
+| `this->angle` | FillGyroid, FillCrossHatch, Fill3DHoneycomb, FillTpmsD/FK |
+
+The second group therefore gets **no per-layer 0/90 alternation and not the
+trailing +90 degrees**, and the reason is structural: those patterns already
+vary with z and build geometry that runs *between* layers. Rotating a gyroid 90
+degrees every layer severs its vertical strands, which is the whole thing
+gyroid is for.
+
+My `base.Fill` applied the alternation to everything, so gyroid had been wrong
+through Phase 0 and Phase 1. **The density metric could not see it** — line
+length inside the region is near enough rotation-invariant, so the numbers were
+identical before and after. It only surfaced because CrossHatch's own direction
+flip (period ~20 layers) fought the base's (period 1 layer) and produced a
+render that flipped on every single layer, deleting the transform layers whose
+entire purpose is to avoid an abrupt switch. Fixed with a class flag
+`uses_infill_direction`. Before/after: `examples/out/gyroid_alternation_bug.png`.
+
+The lesson, for the phases to come: **a scalar that tracks well is not evidence
+the geometry is right.** Render the layer sequence and look at it.
+
+- [x] `FillCrossHatch.cpp` (233) — the Orca default for many profiles.
+      Verified: holds a direction for ~6 layers, morphs through ~3 transform
+      layers, then flips, and density tracks request (100% -> 99.9%, sparse
+      within 3-11%). Picture: `examples/out/crosshatch_z.png`.
 - [ ] `FillLine.cpp` (122), `FillConcentric.cpp` (148)
 - [ ] `Fill3DHoneycomb.cpp` (305)
 - [ ] `FillTpmsD.cpp` (162), `FillTpmsFK.cpp` (169)

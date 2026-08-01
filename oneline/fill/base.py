@@ -191,8 +191,30 @@ class Fill:
 
     #: ratio of this pattern's line length per unit area to rectilinear's
     density_adjust = 1.0
-    #: patterns that already vary between layers do not alternate direction
-    alternates = True
+
+    #: Does this pattern consume `_infill_direction`?
+    #:
+    #: This is not a style choice, it is a split that runs through Orca's whole
+    #: Fill directory and is invisible unless you go looking: some patterns take
+    #: the `direction` pair `fill_surface` hands them, and some ignore it and
+    #: read the raw `this->angle` member instead.
+    #:
+    #:    direction.first  ->  FillLine, FillHoneycomb
+    #:    this->angle      ->  FillGyroid, FillCrossHatch, Fill3DHoneycomb,
+    #:                         FillTpmsD/FK
+    #:
+    #: The ones that ignore it get NO per-layer 0/90 alternation and NOT the
+    #: trailing +90 degrees, and the reason is structural: those patterns
+    #: already vary with z and build geometry that runs BETWEEN layers.
+    #: Rotating a gyroid 90 degrees every layer severs its vertical strands,
+    #: which is the entire thing gyroid is for. Flat patterns have no such
+    #: structure, so they need the alternation to get any cross-layer bonding
+    #: at all.
+    #:
+    #: Ported wrong the first time -- gyroid was getting both, all through
+    #: Phase 0 and Phase 1 -- and it took CrossHatch flipping direction on
+    #: every layer in a render to show it.
+    uses_infill_direction = True
 
     def __init__(self, spacing, layer_height=0.2, bbox=None):
         self.spacing = float(spacing)
@@ -209,10 +231,19 @@ class Fill:
         if bnd is None or bnd.is_empty:
             return []
         bbox = self.bbox or bnd.bounds
-        a, shift = infill_direction(
-            bbox, angle, layer_id, bridge_angle=bridge_angle,
-            fixed_angle=fixed_angle, alternate=self.alternates,
-            angle_of=(lambda i: layer_angle(i, fixed_angle)))
+        if self.uses_infill_direction:
+            a, shift = infill_direction(
+                bbox, angle, layer_id, bridge_angle=bridge_angle,
+                fixed_angle=fixed_angle, alternate=True,
+                angle_of=(lambda i: layer_angle(i, fixed_angle)))
+        else:
+            # `this->angle` verbatim: no alternation, no +90 degrees. A bridge
+            # still overrides, since a bridge must run along its span whatever
+            # the pattern would rather do.
+            lo, hi = np.asarray(bbox[:2], float), np.asarray(bbox[2:], float)
+            shift = (lo + hi) / 2.0
+            a = float(bridge_angle) if (bridge_angle is not None
+                                        and bridge_angle >= 0) else float(angle)
         dist = line_spacing(self.spacing, density, self.density_adjust,
                             multiline)
         if solid and density > 0.9999:

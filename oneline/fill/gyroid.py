@@ -75,6 +75,8 @@ def field(bounds, z, period, omega=1.0, px=0.15):
 
 class FillGyroid(Fill):
     density_adjust = DENSITY_ADJUST
+    #: FillGyroid reads `this->angle`, not the direction pair -- see base.Fill
+    uses_infill_direction = False
 
     def __init__(self, spacing, layer_height=0.2, bbox=None, px=0.15,
                  optimized=True):

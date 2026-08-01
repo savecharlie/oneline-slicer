@@ -43,3 +43,7 @@ oneline/fill/dispatch.py
        Surface classification is ours: Orca receives surfaces already tagged
        by its slicing stage, so classify() derives the tags from the layer
        stack instead.
+
+oneline/fill/crosshatch.py
+    <- src/libslic3r/Fill/FillCrossHatch.cpp (Bambu Lab; transform idea
+       credited in their header to David Eccles / gringer)
