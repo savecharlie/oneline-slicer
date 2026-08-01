@@ -67,7 +67,8 @@ class BeadingStrategy:
 
     def __init__(self, optimal_width=0.45, min_bead_width=None,
                  outer_width=None, distribution_radius=2,
-                 transitioning_angle=np.radians(50.0)):
+                 transitioning_angle=np.radians(50.0),
+                 default_transition_length=0.4):
         self.optimal_width = float(optimal_width)
         outer = float(outer_width or optimal_width)
         mbw = float(min_bead_width if min_bead_width is not None
@@ -76,6 +77,7 @@ class BeadingStrategy:
         self.split_threshold = min(max(2.0 * mbw / outer - 1.0, 0.01), 0.99)
         self.add_threshold = min(max(mbw / optimal_width, 0.01), 0.99)
         self.transitioning_angle = float(transitioning_angle)
+        self.default_transition_length = float(default_transition_length)
         r = max(int(distribution_radius), 1)
         self.inv_radius_sq = 1.0 / ((r - 1) ** 2) if r >= 2 else 1.0
 
@@ -91,6 +93,30 @@ class BeadingStrategy:
         thr = (self.split_threshold if lower_bead_count % 2 == 1
                else self.add_threshold)
         return lo + thr * (hi - lo)
+
+    def transitioning_length(self, lower_bead_count):
+        """How far a bead-count change is spread along the wall.
+
+        `BeadingStrategy::getTransitioningLength`. Zero beads is special-cased
+        to a hair (0.01 mm) -- there is nothing to grow out of, so the change
+        is effectively instant.
+        """
+        if lower_bead_count == 0:
+            return 0.01
+        return self.default_transition_length
+
+    def transition_anchor_pos(self, lower_bead_count):
+        """Where in the transition the midpoint sits, as a fraction.
+
+        `BeadingStrategy::getTransitionAnchorPos`. NOT 0.5. The transition
+        thickness does not sit halfway between the two optimal thicknesses --
+        it sits at the odd/even threshold -- so the anchor is offset to match,
+        and the two halves of a transition have different lengths.
+        """
+        lo = self.optimal_thickness(lower_bead_count)
+        tp = self.transition_thickness(lower_bead_count)
+        hi = self.optimal_thickness(lower_bead_count + 1)
+        return 1.0 - (tp - lo) / (hi - lo)
 
     def optimal_bead_count(self, thickness):
         """`DistributedBeadingStrategy::getOptimalBeadCount`."""

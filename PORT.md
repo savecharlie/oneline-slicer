@@ -273,9 +273,20 @@ Remaining for Phase 3: `filterTransitionMids`, `generateTransitionEnds` /
 `applyTransitions` (spreading each change over a transition length so a bead
 grows in rather than appearing), then `generateToolpaths`.
 
-**Load-bearing now, not optional** — see the scope cut above: solid surfaces
-are filled concentrically by our own walk, and concentric fill is exactly what
-Arachne exists to make void-free.
+**Why this phase exists, CORRECTED Jul 31.** It was justified here as
+load-bearing because solid surfaces were to be filled concentrically and
+concentric fill is what Arachne makes void-free. **That reason is dead** --
+concentric fill was dropped the same night ("we don't need concentric fill")
+and skins are straight parallel lines now.
+
+The real reason it is still worth doing is the WALLS. `emit_route` builds
+perimeters with `rings_of(reg, w, max_levels=3)` -- fixed-width offsets. Where a
+wall is thinner than three line widths, or where its thickness varies along its
+length, fixed offsets cannot fit and leave a void down the middle. That is the
+problem Arachne was built for and it is untouched by the skin decision.
+
+So: still worth doing, no longer blocking. Downgraded from load-bearing to a
+quality improvement, because the thing it was blocking no longer exists.
 
 `beading.py` already answers *how many beads and how wide*. What is missing is
 *where they go* when the wall thickness varies.
