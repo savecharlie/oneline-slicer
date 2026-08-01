@@ -923,6 +923,51 @@ solid where the roof needs it -- and whole-part filament rises 1537 -> 1727 mm,
 **+12%**. Targeted only at layers under a roof, but not free. Tapering it over
 2-3 layers instead of one would spread that, and is the obvious next refinement.
 
+## The hourglass: source found  (Jul 31 / Aug 1)
+
+Ivy measured it on four coupons in a row and it survived every fix, including
+the 14% over-extrusion correction -- so it is not flow, and our geometry is
+provably constant (43.400 x 29.400 on every layer).
+
+**Source: thermal contraction resisted by local stiffness.** Every layer
+shrinks as it cools and pulls inward; whether it actually MOVES depends on what
+is bracing it. A layer bonded to solid material cannot move. A layer over
+sparse infill has almost nothing holding it.
+
+The tell that proves it is a stiffness effect rather than bed lifting, and it
+comes up repeatedly on printer forums: the walls bow inward and then **snap
+back to true exactly at the bridge layer** -- the first solid course -- and stay
+true above it. Bed lifting straightens progressively; this corrects the instant
+stiffness arrives. One thread's title is literally *"Vertical Walls Bowing In
+Until Bridge"*.
+
+So a part with a solid bottom shell, a sparse middle and a solid top shell has
+an hourglass designed into it. Ours is 3 solid / 11 sparse / 4 solid.
+
+**Prior art and its limit.** The standard compensation is an XY scaling factor
+applied to the model before slicing. The SFF 2023 shrinkage-compensation work
+(Paderborn, *Determination and Compensation of the Shrinkage Behavior of
+Cylindrical Elements in the FDM Process*) states the problem with that
+directly: deviation grows with nominal dimension and varies locally, so a
+single constant factor over-compensates in one place and under-compensates in
+another. Their contribution is adaptive x-y scaling factors.
+
+**What we can do that a pre-process scale cannot.** We generate the toolpath
+layer by layer and already classify every layer solid vs sparse, so the
+compensation can be a function of the actual cause rather than of size:
+
+    offset(layer) = amount * (1 - solid_fraction(layer))
+
+Solid layers get nothing, fully sparse layers get the full offset, linear
+between. `oneline/compensate.py`.
+
+**`amount` defaults to ZERO and is not guessed.** It is a real measured
+distance: put calipers across a printed coupon, take the difference between its
+waist and its ends, and half of that is the offset. Shipping a plausible
+number there would be inventing a physical constant, which is precisely the
+class of thing that looks right and is not -- see the phantom `beading.py`
+earlier in this file.
+
 ## Phase 5 — integration
 
 - [ ] Route infill + supports + walls through one spanning-tree walk per layer
