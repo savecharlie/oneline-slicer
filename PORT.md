@@ -434,6 +434,46 @@ travels -- 56% were joined with a legal extruded connector running over material
 that already exists. Ivy predicted the ceiling ("a lift per island, no biggie");
 the measured result is well under it.
 
+## Swerve at the junctions  (Ivy's idea, Jul 31 — measured)
+
+Adaptive cubic self-crosses; Orca declares `is_self_crossing() = true`. Measured
+on a maze layer: **170 junctions of degree 4**, crossing at the lattice's
+natural 60 degrees, each overlapping over W/sin(60) = 0.69 mm. Excess volume
+**20 mm3 of 633 mm3 -- 3.1%**, and concentrated in 170 spots, which is what
+knocks a nozzle rather than the average.
+
+Ivy: *"can we make cubic swerve right before the corners?"*
+
+**Yes, and the routing already has the freedom for it.** An Euler circuit does
+not care WHICH incoming edge pairs with which outgoing at a node; Hierholzer
+will take any pairing. Spend that freedom: pair the four edges as two TURNS
+rather than two straight-throughs, and the two traversals hug opposite sides of
+the node instead of crossing dead centre. Then round the turns.
+
+Raster measurement of one 4-way lattice node, bead width 0.6:
+
+| scheme | double-deposited | void at node | strands weld? |
+|---|---|---|---|
+| straight through (a real crossing) | 0.416 mm2 | 0.431 | yes |
+| turn pairing, sharp corner | 0.291 (70%) | 0.431 | yes |
+| **turn pairing + swerve r=0.30** | **0.032 (8%)** | 0.438 (+1.6%) | **yes** |
+| turn pairing + swerve r=0.45 | 0.000 | 0.583 (+35%) | NO |
+| turn pairing + swerve r=0.60 | 0.000 | 0.834 (+93%) | NO |
+
+**r = W/2 is the optimum and the last 8% is a trap.** Swerving further does
+reach zero overlap, but only by pulling the two strands apart until they no
+longer touch -- trading over-extrusion for lost infill bonding AND a 35% larger
+void. At r=0.30 the layer's junction excess falls from 3.1% to about 0.25%.
+
+This is not repairing damage we caused. Orca prints adaptive cubic as separate
+crossing lines and eats the full overlap. We can do better *because* we route
+the layer as one walk and therefore know which traversal is the second one.
+
+**To implement:** networkx's `eulerian_circuit` gives no control over pairing,
+so this needs a Hierholzer that takes a pairing rule at each node (prefer the
+turn that most nearly reverses direction), plus arc insertion of radius W/2 at
+every degree>=4 node. Both are contained changes to `route.py`.
+
 ## Phase 5 — integration
 
 - [ ] Route infill + supports + walls through one spanning-tree walk per layer
