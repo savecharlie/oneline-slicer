@@ -32,7 +32,7 @@ from . import route as R
 from .fill import dispatch as D
 from .machine import render_preamble
 from .fill.base import fill_boundary
-from .fill.solid import FillSolid
+from .fill.solid import FillSolid, FillIroning
 
 MAX_CONNECT = 3.0
 
@@ -76,7 +76,7 @@ def solid_fill(region, w, filler, z, layer_id):
 
 def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
                 z=0.0, overlap=1.5, anchor=True, top_shell=4, bottom_shell=3,
-                inners=None):
+                inners=None, iron=False):
     """Everything this layer must print, as polylines ready for the router.
 
     `overlap` is in line widths and it is not a free parameter -- it was swept.
@@ -117,7 +117,7 @@ def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
     # anything on the layer -- leaving it unanchored took the coupon from 72
     # zero-flow moves to 1,435. Anchoring is what turns a loose end from an
     # odd-degree T-junction into part of the walk.
-    fill, anchors, atomic, mono = [], [], [], []
+    fill, anchors, atomic, mono, iron_paths = [], [], [], [], []
 
     def add(region, paths, keep_order=False, monotonic=False):
         if not paths:
@@ -136,15 +136,26 @@ def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
         add(solid, solid_fill(solid, w, filler, z, i), keep_order=True)
     if top is not None and not top.is_empty:
         add(top, _in_order(solid_fill(top, w, filler, z, i)), monotonic=True)
+        if iron:
+            # ironing follows the skin it is smoothing, so it goes last and in
+            # the same order; tagged so the emitter can drop the flow
+            fi = FillIroning(w, filler.layer_height if filler else 0.2)
+            strips = []
+            polys = (top.geoms if top.geom_type == "MultiPolygon" else [top])
+            for poly in polys:
+                if poly.is_empty or poly.area < w * w:
+                    continue
+                strips += fi.fill(poly, z=z, layer_id=i)
+            iron_paths.extend(_in_order(strips))
     sparse = cls.get(D.SPARSE)
     if sparse is not None and not sparse.is_empty:
         add(sparse, filler.fill(sparse, density=density, z=z, layer_id=i))
-    return walls, fill, anchors, atomic, mono
+    return walls, fill, anchors, atomic, mono, iron_paths
 
 
 def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
          wall_loops=3, brim=0, pause_layers=(), overlap=1.5, anchor=True,
-         top_shell=4, bottom_shell=3):
+         top_shell=4, bottom_shell=3, iron=False):
     s = machine.s
     layer = s["layer_height"]
     w = width or s["outer_width"]
@@ -183,9 +194,9 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
         if reg is None or reg.is_empty:
             continue
 
-        walls, fill, anchors, atomic, mono = layer_paths(
+        walls, fill, anchors, atomic, mono, iron_paths = layer_paths(
             regions, li, w, wall_loops, filler, density, z, overlap, anchor,
-            top_shell, bottom_shell, inners)
+            top_shell, bottom_shell, inners, iron)
         paths = list(walls) + list(fill) + list(anchors)
         if brim and li == 0:
             # brim_rings returns (level, ring) tuples, like rings_of
@@ -330,6 +341,36 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
                 cur_f = feed
             pos = strip[-1]
             st["runs"] += 1
+
+        # --- ironing: melt the ridges the skin just left -------------------
+        for strip in iron_paths:
+            strip = np.asarray(strip, float)
+            if len(strip) < 2:
+                continue
+            st["travels"] += 1
+            g.extend([f"G1 E-{retract:.3f} F1800",
+                      f"G1 Z{z + zoff + hop:.3f}",
+                      f"G1 X{strip[0][0]:.3f} Y{strip[0][1]:.3f} F{f_travel}",
+                      f"G1 Z{z + zoff:.3f}",
+                      f"G1 E{retract:.3f} F1800"])
+            g.append("; FEATURE: Ironing")
+            g.append(f"; LINE_WIDTH: {FillIroning.SPACING}")
+            e_iron = epm * FillIroning.FLOW
+            f_iron = int(FillIroning.SPEED * 60)
+            seg = np.linalg.norm(np.diff(strip, axis=0), axis=1)
+            carry, cur_f = 0.0, None
+            for (x, y), dd in zip(strip[1:], seg):
+                carry += dd
+                if carry < 0.02:
+                    continue
+                e = carry * e_iron
+                st["filament_mm"] += e
+                st["iron_mm"] = st.get("iron_mm", 0.0) + carry
+                carry = 0.0
+                g.append(f"G1 X{x:.3f} Y{y:.3f} E{e:.5f}"
+                         + (f" F{f_iron}" if f_iron != cur_f else ""))
+                cur_f = f_iron
+            pos = strip[-1]
 
     g.append(f"G1 E-{retract:.3f} F1800")
     head = list(machine.header)

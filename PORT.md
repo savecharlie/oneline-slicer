@@ -747,6 +747,33 @@ force gauge, so a break test would rank two parts without measuring either, and
 a guess is not evidence. Citing what the literature says seams cost, and noting
 we have none, is both stronger and more honest than a homemade snap test.
 
+## Ironing  (Jul 31 — "what else do they do to the top shell?")
+
+Ivy photographed the printed top face: the lines came out parallel and regular
+where the ordering had taken hold, with a rougher patch around the bore where
+the hole fragments the surface into regions we do not yet split properly. But
+the whole face is **corrugated**, and that is not an ordering problem -- it is
+what parallel beads look like.
+
+Orca's answer is a separate feature, `Layer::make_ironing`. Not a fill: the
+surface is already solid. A second monotonic rectilinear pass over it at
+
+    spacing 0.10 mm   -- six passes across every bead of the skin below
+    flow    10%       -- more would be a second skin, not a smoothing
+    speed   20 mm/s   -- slow, so the heat has time to melt
+    angle   0, FIXED  -- does not alternate with the layer, unlike the skin
+
+laying just enough plastic to re-melt the ridge tops and drag them level.
+
+**It ships DISABLED** (`ironing_type = NoIroning`), which matters for the
+comparison: a default Orca top face is corrugated too. The ridges on ours are
+not a defect relative to theirs -- neither file irons.
+
+Ported as `FillIroning`. On the coupon: **10,081 mm of ironing path**, filament
+1731 -> 1800 mm (+4%, which is the 10% flow over 10 m), travels 52 -> 249. The
+cost is time: 10 m at 20 mm/s is **~8.4 minutes on a print that otherwise takes
+20**. Off by default here too, for the same reason it is off there.
+
 ## Phase 5 — integration
 
 - [ ] Route infill + supports + walls through one spanning-tree walk per layer

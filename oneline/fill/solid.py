@@ -119,3 +119,49 @@ class FillSolid(Fill):
         if strip is not None:
             out.append(strip)
         return out
+
+
+class FillIroning(FillSolid):
+    """A second pass over a finished top surface, to melt the ridges flat.
+
+    `Layer::make_ironing`. Not a fill -- the surface is already solid. It is a
+    monotonic rectilinear pass at a sixth of the line spacing and a tenth of
+    the flow, slow, laying just enough plastic to re-melt the tops of the
+    ridges the skin left behind and drag them level.
+
+    Orca's defaults, and each one matters:
+
+        spacing 0.10 mm   -- six passes across every bead of the skin below
+        flow    10%       -- any more and it is a second skin, not a smoothing
+        speed   20 mm/s   -- slow, so the heat has time to do the melting
+        angle   0, fixed  -- does NOT alternate with the layer, unlike the skin
+        density 1.0, monotonic, overlap 0
+
+    It ships DISABLED (`ironing_type = NoIroning`), which is worth knowing
+    before comparing surfaces: a default Orca top face is corrugated too. The
+    ridges on ours are not a defect relative to theirs -- they are what a
+    line-based top surface looks like when nobody irons it.
+
+    The cost is real. At 0.1 mm spacing a 44 x 30 mm face is ~13 m of extra
+    path at 20 mm/s -- around 11 minutes, on a print that otherwise takes 20.
+    """
+
+    #: fraction of normal flow
+    FLOW = 0.10
+    #: mm between passes
+    SPACING = 0.10
+    #: mm/s
+    SPEED = 20.0
+
+    uses_infill_direction = False      # ironing_angle is fixed, not alternating
+
+    def fill(self, region, **kw):
+        kw["angle"] = kw.get("angle", 0.0)
+        kw["density"] = 1.0
+        kw["solid"] = True
+        return super().fill(region, **kw)
+
+    def _single(self, region, params):
+        params = dict(params)
+        params["distance"] = self.SPACING
+        return super()._single(region, params)
