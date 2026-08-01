@@ -270,6 +270,56 @@ test in Phase 5, not a result. The debt it creates: the connecting strands must
 themselves be self-supporting, and they are what the frame's stiffness depends
 on, so they are structural now and not merely a path convenience.
 
+## How infill joins the single line  (measured, Jul 31)
+
+Ivy asked the load-bearing question: how do the fill lines connect to the rest?
+Measured on a real maze-disc layer with adaptive cubic at 15%.
+
+**The interior is free.** The adaptive lattice self-crosses -- Orca declares
+`is_self_crossing() = true` -- so noding it at its own crossings turns 43 raw
+segments into 569 edges over 220 nodes, with this degree histogram:
+
+    degree  1 -> 86 nodes
+    degree  4 -> 58
+    degree  8 -> 23
+    degree 12 -> 53
+
+Every interior node is EVEN. Even degree is exactly the condition for a walk to
+enter and leave freely, so no connector is needed anywhere inside.
+
+**The only odd nodes are the loose ends, and they are all on the wall.** 86 odd
+nodes = 2 x 43 segments, and all 86 lie at exactly 0.210 mm from the layer
+boundary -- half a line width, the `fill_boundary` shrink -- which is precisely
+where the innermost wall loop's centreline runs.
+
+**So the wall is the connector.** The walk runs the inner wall; each time it
+meets an infill end it dives into the lattice, crosses it, exits at another end,
+and resumes the wall. Infill never has to be joined to infill.
+
+Two real costs, not hand-waved:
+
+1. *Parity.* A wall through an infill end makes that node degree 3, which breaks
+   the Euler condition. 40 pairing arcs, 244 mm total, median 6.42 mm. Those
+   arcs lie ALONG the wall, which is printed anyway -- so it is an ordering
+   choice, not extra plastic.
+2. *Components.* The lattice came out in 6 pieces, largest holding 210/220
+   nodes. The 5 islands need real connectors, which is what our existing Prim's
+   spanning tree already does.
+
+The formal problem is **Route Inspection (Chinese Postman)** -- cover every
+required edge, minimise what you add. Our current `chain()` is its special case
+where the required edges are nested closed loops. So the implementation is a
+generalisation of what exists, not a new mechanism:
+
+    node at crossings -> add wall rings as required edges -> Prim's to connect
+    components -> minimum-weight matching on odd nodes -> Euler circuit -> walk
+
+**This retires a Phase 1 judgement call.** I skipped 2,400 lines of
+`connect_infill` as a weaker spanning tree but flagged anchoring as "deferred,
+not dismissed". Anchoring is not a quality nicety: pairing the infill ends along
+the wall IS the parity fix above, and therefore the mechanism that makes one
+continuous line possible. Promote it out of the debt list and into Phase 5.
+
 ## Phase 5 — integration
 
 - [ ] Route infill + supports + walls through one spanning-tree walk per layer
