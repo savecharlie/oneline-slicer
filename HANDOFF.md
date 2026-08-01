@@ -121,8 +121,49 @@ Last good build before all this: `f91e07f`.
 
 ---
 
+## CONTINUITY — the measurement this project is named after (Aug 1)
+
+Ivy stopped a coin on its first layer: *"it's not cursive. make it cursive"*,
+then *"i don't just want to avoid lifts, i want to avoid stops in extrusion."*
+
+She was right and nothing we had could see it. Every check was about where
+plastic GOES — coverage, widths, filament reconciliation, nothing outside the
+region — and all of them PASSed a file in which **30% of the nozzle's motion
+over the part laid nothing**. A retrace costs no filament, adds no path and
+stays inside the region, so it is invisible to every aggregate.
+
+`examples/continuity.py` measures it, and `verify_gcode` now FAILS below 95%.
+
+**The cause was one thing.** The cursive skin reaches the router as ONE atomic
+edge between TWO nodes — `nodes=2, edges=1`, because a single unbroken stroke
+is the point. Both ends are odd. `fix_parity` insisted every node be even, so
+it duplicated that edge — the whole skin — and the copy is walked at zero flow.
+A graph with two odd nodes has an Eulerian **PATH**: every edge once, nothing
+laid twice. We were repairing the most cursive object there is into a circuit.
+Generalised since: with more than two odd nodes, leave the DEAREST matched pair
+standing as the walk's ends.
+
+Hierholzer needs no evenness, only the right STARTING node — begun at an even
+one it strands edges and silently drops geometry, so `walk` picks the source
+from the odd pair.
+
+                    continuity   retrace    travel   pen-lifts
+    Orca                 80.1%     606 mm   7592 mm         264
+    cursive coupon       98.3%      44 mm    458 mm          34
+    cursive coin         99.0%      37 mm    263 mm          31
+    cursive clip         90.9%   — genuinely several islands up top
+
+That Orca row is the first like-for-like baseline this project has ever had for
+the thing it is named after. It belongs in `DISCUSSION.md`.
+
 ## Lessons that cost hours
 
+- **Measure the property you are CLAIMING, not the one that is easy.** Four
+  checks, all of them about where plastic goes, none about whether the bead
+  stops — on a slicer whose entire claim is that the bead does not stop. The
+  gap held for the whole project and was closed by Ivy looking at a first
+  layer. Before trusting a green suite, ask what it would have to measure for
+  a PASS to mean the thing you actually say.
 - **Every real defect came off the plastic, not off a metric.** Seams, rough
   skin, sagging bridge, hourglass, the wall trench, walls too tall — Ivy found
   all of them by looking at parts while every number said fine.

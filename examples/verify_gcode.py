@@ -11,7 +11,12 @@ of them exists because something got past the others:
  3. Filament arithmetic self-consistent: sum of E vs path length x width x
     layer height. Catches a silent shredder, where a guard bins most of the
     model and every other metric improves.
- 4. Render it and look.
+ 4. CONTINUITY -- does the bead ever stop. Checks 1-3 are all about where
+    plastic GOES, and all three passed a file where 30% of the nozzle's motion
+    over the part was dry. Ivy found that by stopping a print on its first
+    layer and saying it was not cursive. A slicer named for unbroken
+    handwriting has to measure its own breaks; see `continuity.py`.
+ 5. Render it and look.
 """
 import re
 import pathlib
@@ -90,7 +95,7 @@ def parse(path):
 
 
 def main(gcode, stl, layer_h, width, zoff=-0.05, flow=0.98, filament=1.75,
-         step=4, brim=4):
+         step=4, brim=4, min_continuity=95.0):
     layers, feats, wipe, e_total, per_w, iron_len = parse(gcode)
     m = trimesh.load(stl)
     centre_on_bed(m)
@@ -148,6 +153,18 @@ def main(gcode, stl, layer_h, width, zoff=-0.05, flow=0.98, filament=1.75,
     err = e_total / expect - 1 if expect else 0
     print(f"filament: emitted {e_total:.0f} mm, expected {expect:.0f} mm"
           f"  ({err:+.2%})")
+
+    # 5. Does the bead ever STOP? Checks 1-4 are all about where plastic goes,
+    #    and every one of them passed a file in which 30% of the nozzle's
+    #    motion over the part laid nothing. Ivy caught that by looking at the
+    #    first layer of a print, which is the only reason it was ever found.
+    #    A slicer named for unbroken handwriting has to measure the breaks.
+    from continuity import report
+    c = report(gcode, per_layer=False)
+    if c < min_continuity:
+        print(f"  FAIL  continuity {c:.1f}% is below {min_continuity:.0f}% -- "
+              f"the bead is stopping")
+        ok = False
     if abs(err) > 0.02:
         print("  FAIL  filament invariant outside +/-2%")
         ok = False
