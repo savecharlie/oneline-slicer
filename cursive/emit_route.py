@@ -69,6 +69,49 @@ FILLET_LAYERS = 6
 FILLET_REACH = 0.8
 
 
+#: Douglas-Peucker tolerance, mm -- Orca's own `resolution`. NOT a quality
+#: dial: a deviation forty times smaller than a bead is not a visible choice,
+#: it is arithmetic noise from sampling curves and routing walks.
+RESOLUTION = 0.012
+
+#: A retrace shorter than this is laid again rather than skipped: keeping the
+#: bead alive is worth more than the crumb of doubled plastic. Two bead widths.
+RETRACE_MIN = 1.2
+
+
+def _simplify(pts, tol=RESOLUTION):
+    """Drop the points that say nothing, before the motion planner sees them.
+
+    We emit every vertex our geometry happens to carry: 192 per circle, one per
+    step of every `inside.route` walk, one per marching square. Measured
+    against Orca on the same coupon:
+
+                        moves    path   median segment  <0.1 mm   moves/mm
+        cursive coin   58,540   34.0 m       0.129 mm     38.9%       1.72
+        Orca coupon     6,906   46.7 m       0.873 mm      1.6%       0.15
+
+    An order of magnitude more commands for the same plastic, and a firmware
+    that cannot consume them in time slows the machine down to keep up -- so
+    this is a SPEED defect hiding in a geometry file, which is why gate 2 has
+    never been passed honestly.
+
+    The `carry` accumulator below only merges moves shorter than 0.02 mm and
+    the median here is 0.129, so it removes almost nothing: it is a DISTANCE
+    filter where the problem is COLLINEARITY. Douglas-Peucker drops exactly the
+    points the line would have passed through anyway.
+
+    A bound on error, not a change of shape: no emitted point moves further
+    than `tol` from the path it was on.
+    """
+    a = np.asarray(pts, float)
+    if len(a) < 3:
+        return a
+    from shapely.geometry import LineString
+    out = np.asarray(
+        LineString(a).simplify(tol, preserve_topology=False).coords, float)
+    return out if len(out) >= 2 else a
+
+
 def _e_per_mm(width, layer, machine):
     """Filament consumed per mm of path.
 
@@ -562,32 +605,35 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
         n_wall = len(walls) + (brim if (brim and li == 0) else 0)
         roles = (["wall"] * n_wall
                  + ["infill"] * max(len(paths) - n_wall, 0))
-        # TWO WALKS, walls then infill. Orca lays walls first (moves 1-12 on a
-        # layer) and pours infill into the box; ours went infill-first, so
-        # infill was deposited into open air at its edges, cooled, and the wall
-        # then had to bond against a cold face.
+        # ONE WALK. Walls, infill and skin go into a SINGLE graph.
         #
-        # Setting the walk's START point does NOT fix this -- Hierholzer builds
-        # a circuit out of sub-tours, so where it begins says almost nothing
-        # about the order things come out. Tried it; the walls moved LATER.
+        # This used to be two walks -- walls, then infill -- to force Orca's
+        # ordering, on the reasoning that infill laid first sits in open air at
+        # its edges and the wall then bonds to a cold face. But two walks are
+        # two Eulerian paths, so the layer could never be fewer than two beads
+        # no matter how perfect either half was, and a hop sits between them.
+        # Measured on the coin's first layer: SIX separate beads.
         #
-        # This costs no travel: infill starts inside the walls, so the hop from
-        # the last wall to the first infill line is short and over material.
+        # Ivy, watching the first layer print: "The walls need to connect to
+        # the fill connect to the inner walls. One bead if possible." She is
+        # looking at the plastic, which is where every real defect in this
+        # project has come from, and she is right -- in one continuous walk the
+        # wall and the infill beside it are laid seconds apart and BOTH hot,
+        # which is better for the bond than pouring cold infill into a finished
+        # box. The old reasoning solved the ordering problem by giving up the
+        # thing the slicer is named for.
+        #
+        # `roles` already carried the wall/infill split for the emitter's
+        # per-feature speeds and accelerations, so nothing is lost by merging:
+        # identity rides the edges, not the call.
         nw = len(walls)
         start_at = (lead[-1] if lead is not None and len(lead) >= 2 else pos)
         runs = []
-        for grp, grole, keep in ((list(paths[:nw]), "wall", ()),
-                                 (list(paths[nw:]), "infill", atomic)):
-            if not grp and not keep:
-                continue
-            r, _ = R.walk(grp, start=start_at, legal=legal, turn=True,
-                          swerve_r=w / 2, atomic=keep,
-                          roles=[grole] * len(grp),
-                          atomic_roles=(atomic_roles[:len(keep)] if keep
-                                        else []))
-            if r:
-                runs.extend(r)
-                start_at = np.asarray(r[-1][0])[-1]
+        if paths or atomic:
+            runs, _ = R.walk(list(paths), start=start_at, legal=legal,
+                             turn=True, swerve_r=w / 2, atomic=list(atomic),
+                             roles=list(roles),
+                             atomic_roles=list(atomic_roles[:len(atomic)]))
         runs = R.stitch(runs)
         # kiss the corners rather than crank round them
         runs = R.kiss_corners(runs, w * 0.5)
@@ -632,6 +678,7 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
             g.append("M204 S%d" % ACCEL["skirt"])
             g.append("; FEATURE: Skirt")
             g.append(f"; LINE_WIDTH: {w}")
+            lead = _simplify(lead)
             seg = np.linalg.norm(np.diff(lead, axis=0), axis=1)
             carry, cur_f = 0.0, None
             for (x, y), dd in zip(lead[1:], seg):
@@ -677,8 +724,29 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
                 continue
 
             if kind == "retrace":
-                # already on the plate: move over it at zero flow
                 d = float(np.linalg.norm(np.diff(pts, axis=0), axis=1).sum())
+                # A SHORT retrace kills the bead to save a crumb. Zero flow is
+                # the right answer for a long duplicated edge -- the plastic is
+                # there and laying it twice would double it. But under a couple
+                # of bead widths the trade inverts: skipping half a millimetre
+                # you already laid costs a stop, a pressure drop and a visible
+                # mark, and re-laying it costs 0.5 mm of filament. Measured on
+                # the coin: FIVE of layer 0's seven breaks were 0.54 mm hops,
+                # and all the retrace in the whole part is 37 mm against 28,900
+                # of bead -- 0.13% if every millimetre of it were laid twice.
+                #
+                # Ivy, watching the first layer: "One bead if possible." A
+                # crumb of double extrusion is a price worth paying for that.
+                if d <= RETRACE_MIN:
+                    seg = np.linalg.norm(np.diff(pts, axis=0), axis=1)
+                    st["reflow_mm"] = st.get("reflow_mm", 0.0) + d
+                    for (x, y), dd in zip(pts[1:], seg):
+                        e = dd * epm
+                        st["filament_mm"] += e
+                        g.append(f"G1 X{x:.3f} Y{y:.3f} E{e:.5f}")
+                    pos = pts[-1]
+                    continue
+                # long enough that the plastic really is already there
                 st["retrace_mm"] += d
                 st["retrace_moves"] += 1
                 g.append("; FEATURE: Custom")
@@ -701,6 +769,7 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
             g.append("M204 S%d" % ACCEL.get(pname or "wall", ACCEL["wall"]))
             g.append(f"; FEATURE: {role}")
             g.append(f"; LINE_WIDTH: {pw}")
+            pts = _simplify(pts)
             seg = np.linalg.norm(np.diff(pts, axis=0), axis=1)
             carry, cur_f = 0.0, None
             for (x, y), dd in zip(pts[1:], seg):
@@ -754,6 +823,7 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
                 g.append("M204 S%d" % ACCEL["bridge"])
                 g.append("; FEATURE: Internal Bridge")
                 g.append(f"; LINE_WIDTH: {bw}")
+                strip = _simplify(strip)
                 seg = np.linalg.norm(np.diff(strip, axis=0), axis=1)
                 carry, cur_f = 0.0, None
                 for (x, y), dd in zip(strip[1:], seg):
@@ -801,6 +871,7 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
             g.append("M204 S%d" % ACCEL["top"])
             g.append("; FEATURE: Top surface")
             g.append(f"; LINE_WIDTH: {w_top}")
+            strip = _simplify(strip)
             seg = np.linalg.norm(np.diff(strip, axis=0), axis=1)
             carry, cur_f = 0.0, None
             for (x, y), dd in zip(strip[1:], seg):
@@ -832,6 +903,7 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
             g.append(f"; LINE_WIDTH: {FillIroning.SPACING}")
             e_iron = epm * FillIroning.FLOW
             f_iron = int(FillIroning.SPEED * 60)
+            strip = _simplify(strip)
             seg = np.linalg.norm(np.diff(strip, axis=0), axis=1)
             carry, cur_f = 0.0, None
             for (x, y), dd in zip(strip[1:], seg):
