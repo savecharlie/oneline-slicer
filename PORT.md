@@ -889,6 +889,40 @@ bridge flow work, its underside is flat. If not, it droops visibly.
 and honestly so -- through the channel the layer really is two separate legs,
 and two islands cost two travels. That is geometry, not routing.
 
+## Filleting the lattice into the roof  (Ivy, Jul 31)
+
+Looking at the printed top face: finer and better, but **globs**, in a ring
+around the bore and in discrete patches. Ivy: *"how would you connect a lattice
+to a roof? Could we calc where to put material? Fillet into it or something."*
+
+The globs are the lattice/roof junction. Over a strand the roof is supported
+and sits at the right height; over a gap it sags a hair; the next solid layer
+fills the dip, and that shows as a raised lump. A lattice meeting a plate at a
+POINT always does this.
+
+Measured, and the scale of it is the finding: on the coupon's last sparse layer,
+**74.8% of the roof above had nothing underneath it** -- 794 of 1061 mm2. The
+skin was landing on air across three quarters of its area.
+
+Cura's answer is `gradual_infill_steps`, doubling infill density for the last N
+layers under a roof. **OrcaSlicer has no equivalent -- there is no
+gradual-infill setting anywhere in its config.**
+
+`bridge.roof_fillet` is the computed version, and we can do it only because we
+already build an anchor map from the layer below's ACTUAL toolpaths for bridge
+detection. Invert it: the part of the roof not over anchor is exactly where
+material is missing. Fill only that, only in the layer beneath.
+
+| | layer-13 infill | roof above unsupported |
+|---|---|---|
+| off | 203 mm | **74.8%** |
+| on | 1516 mm | **1.7%** |
+
+Cost, stated plainly: that layer goes from 203 mm of infill to 1516 -- nearly
+solid where the roof needs it -- and whole-part filament rises 1537 -> 1727 mm,
+**+12%**. Targeted only at layers under a roof, but not free. Tapering it over
+2-3 layers instead of one would spread that, and is the obvious next refinement.
+
 ## Phase 5 — integration
 
 - [ ] Route infill + supports + walls through one spanning-tree walk per layer

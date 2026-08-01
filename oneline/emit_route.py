@@ -106,7 +106,8 @@ def solid_fill(region, w, filler, z, layer_id):
 
 def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
                 z=0.0, overlap=1.5, anchor=True, top_shell=4, bottom_shell=3,
-                inners=None, iron=False, top_w=None, below_paths=None):
+                inners=None, iron=False, top_w=None, below_paths=None,
+                fillet=True, st_fillet=None):
     """Everything this layer must print, as polylines ready for the router.
 
     `overlap` is in line widths and it is not a free parameter -- it was swept.
@@ -119,6 +120,7 @@ def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
     regions, so "nothing above me" means nothing above me *in the space infill
     occupies* -- otherwise the walls, which are always there, mask every top.
     """
+    st_fillet = st_fillet if st_fillet is not None else [0]
     reg = regions[i]
     walls = [r[1] if isinstance(r, tuple) else r
              for r in P.rings_of(reg, w, max_levels=wall_loops)]
@@ -237,12 +239,34 @@ def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
     sparse = cls.get(D.SPARSE)
     if sparse is not None and not sparse.is_empty:
         add(sparse, filler.fill(sparse, density=density, z=z, layer_id=i))
+    # --- fillet the lattice into the roof above -------------------------
+    # Look one layer UP: whatever is solid there has to land on something. The
+    # part of it that our infill does not reach is exactly where this layer is
+    # missing material, and filling only that turns a point contact into a
+    # fan-in. Cura densifies the whole layer (`gradual_infill_steps`); Orca has
+    # no equivalent at all. This puts the plastic only where the roof needs it.
+    if fillet and i + 1 < len(inners) and inners[i + 1] is not None:
+        above = D.classify(inners, i + 1, top_shell=top_shell,
+                           bottom_shell=bottom_shell)
+        roof = None
+        for kind in (D.TOP, D.BOTTOM, D.SOLID):
+            g = above.get(kind)
+            if g is not None and not g.is_empty:
+                roof = g if roof is None else roof.union(g)
+        if roof is not None and not roof.is_empty:
+            so_far = list(walls) + list(fill) + list(atomic) + list(anchors)
+            anch = BR.anchors_from_paths(so_far, w)
+            extra = BR.roof_fillet(roof, anch, w)
+            if extra:
+                fill.extend(extra)
+                st_fillet[0] = st_fillet[0] + len(extra)
+
     return walls, fill, anchors, atomic, mono, iron_paths, bridges
 
 
 def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
          wall_loops=3, brim=0, skirt=2, skirt_gap=2.0, pause_layers=(), overlap=1.5, anchor=True,
-         top_shell=4, bottom_shell=3, iron=False):
+         top_shell=4, bottom_shell=3, iron=False, fillet=True):
     s = machine.s
     layer = s["layer_height"]
     w = width or s["outer_width"]
@@ -266,6 +290,7 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
               retrace_moves=0, filament_mm=0.0, extruded_mm=0.0)
     pos = None
     prev_paths = None
+    st_fillet = [0]
 
     # Surface classification needs the layer ABOVE and BELOW, so the whole
     # stack is sliced before anything is emitted.
@@ -285,7 +310,7 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
         walls, fill, anchors, atomic, mono, iron_paths, bridges = layer_paths(
             regions, li, w, wall_loops, filler, density, z, overlap, anchor,
             top_shell, bottom_shell, inners, iron, s.get('top_width'),
-            prev_paths)
+            prev_paths, fillet, st_fillet)
         paths = list(walls) + list(fill) + list(anchors)
         if brim and li == 0:
             # brim_rings returns (level, ring) tuples, like rings_of
@@ -528,6 +553,7 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
                 cur_f = f_iron
             pos = strip[-1]
 
+    st["fillet_lines"] = st_fillet[0]
     g.append(f"G1 E-{retract:.3f} F1800")
     head = list(machine.header)
     for i, l in enumerate(head):

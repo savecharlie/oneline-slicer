@@ -139,3 +139,65 @@ def detect_angle(region, anchors, spacing, step=math.radians(5.0)):
 def _pt(c):
     from shapely.geometry import Point
     return Point(c[0], c[1])
+
+
+def roof_fillet(roof, anchors, w, spacing=None, max_pads=400):
+    """Where to put material in THIS layer so the roof above lands on something.
+
+    Ivy, looking at the globs on a printed top face: *"how would you connect a
+    lattice to a roof? Could we calc where to put material? Fillet into it or
+    something."*
+
+    The globs are the lattice/roof junction. Over a strand the roof is
+    supported and sits at the right height; over a gap it sags a hair; the next
+    solid layer fills the dip with extra material, and that shows as a raised
+    lump. A lattice meeting a plate at a point always does this -- the fix is
+    to stop it being a point.
+
+    Cura's answer is `gradual_infill_steps`: double the infill density for the
+    last N layers under a roof. Blunt but effective. **OrcaSlicer has no
+    equivalent at all** -- there is no gradual-infill setting in its config.
+
+    This is the computed version, and we can do it because we already build an
+    anchor map from the layer below's actual toolpaths. Invert it: the part of
+    the roof that is NOT over anchor is precisely where material is missing.
+    Fill only that, only in the layer beneath, and the lattice fans into the
+    plate instead of poking it.
+
+    Returns polylines to add to THIS layer's fill.
+    """
+    from shapely.geometry import LineString
+
+    if roof is None or roof.is_empty:
+        return []
+    spacing = spacing or w
+    gaps = roof if anchors is None else roof.difference(anchors)
+    if gaps.is_empty:
+        return []
+
+    out = []
+    polys = (gaps.geoms if gaps.geom_type in ("MultiPolygon", "GeometryCollection")
+             else [gaps])
+    for poly in polys:
+        if poly.geom_type != "Polygon" or poly.area < w * w:
+            continue
+        # cover each unsupported patch with lines across its short axis, so the
+        # roof above has something every `spacing` mm rather than a long span
+        minx, miny, maxx, maxy = poly.bounds
+        across_x = (maxx - minx) <= (maxy - miny)
+        lo, hi = (minx, maxx) if across_x else (miny, maxy)
+        n = int((hi - lo) / spacing) + 1
+        for k in range(n + 1):
+            t = lo + k * spacing
+            ln = (LineString([(t, miny - 1), (t, maxy + 1)]) if across_x
+                  else LineString([(minx - 1, t), (maxx + 1, t)]))
+            clipped = ln.intersection(poly)
+            if clipped.is_empty:
+                continue
+            for p in ([clipped] if clipped.geom_type == "LineString"
+                      else list(getattr(clipped, "geoms", []))):
+                if p.geom_type == "LineString" and p.length >= w:
+                    out.append(np.asarray(p.coords, float))
+            if len(out) > max_pads:
+                return out
+    return out
