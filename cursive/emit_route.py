@@ -188,7 +188,7 @@ def solid_fill(region, w, filler, z, layer_id, layer_h=0.28):
 
     sp = bead_spacing(w, layer_h)
     ang = _m.radians(45.0 if layer_id % 2 == 0 else 135.0)
-    return SKIN.fill(region, w, sp, angle=ang)
+    return SKIN.fill(region, w, sp, angle=ang)      # [(path, width), ...]
 def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
                 z=0.0, overlap=1.5, anchor=True, top_shell=4, bottom_shell=3,
                 inners=None, iron=False, top_w=None, below_paths=None,
@@ -210,12 +210,15 @@ def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
     sp = bead_spacing(w, layer_h)
     walls = [r[1] if isinstance(r, tuple) else r
              for r in P.rings_of(reg, w, max_levels=wall_loops, spacing=sp)]
+    # NOTE these were 3-tuples against a caller that unpacks 7 -- reachable
+    # whenever a layer's inner region is empty, and a TypeError when it is.
+    nothing = ([], [], [], [], [], [], [])
     if filler is None or inners is None:
-        return walls, [], []
+        return (walls,) + nothing
 
     inner = inners[i]
     if inner is None or inner.is_empty:
-        return walls, [], []
+        return (walls,) + nothing
 
     cls = D.classify(inners, i, top_shell=top_shell, bottom_shell=bottom_shell,
                      spacing=sp)
@@ -275,14 +278,30 @@ def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
     # zero-flow moves to 1,435. Anchoring is what turns a loose end from an
     # odd-degree T-junction into part of the walk.
     fill, anchors, atomic, mono, iron_paths, bridges = [], [], [], [], [], []
+    #: role per atomic path. Plain "solid" where the bead is the block's own
+    #: width, ("solid", width) where it is not -- a thin ribbon's centreline
+    #: bead is 0.545 mm against the block's 0.60, and 11% of flow is a ridge on
+    #: a surface you can see. The router already breaks a run when the role
+    #: changes, so a differing width lands in its own run for free.
+    atomic_roles = []
 
     def add(region, paths, keep_order=False, monotonic=False):
         if not paths:
             return
+        widths = None
+        if isinstance(paths[0], tuple):
+            paths, widths = [p for p, _ in paths], [x for _, x in paths]
         if monotonic:
             mono.extend(paths)
             return
-        (atomic if keep_order else fill).extend(paths)
+        if keep_order:
+            atomic.extend(paths)
+            atomic_roles.extend(
+                "solid" if widths is None or abs(bw - w) < 1e-9
+                else ("solid", float(bw))
+                for bw in (widths or [w] * len(paths)))
+        else:
+            fill.extend(paths)
         if not anchor:
             return
         bnd = fill_boundary(region, w, 0.0)
@@ -311,8 +330,13 @@ def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
         # the VISIBLE surface gets its own line width -- finer beads, shallower
         # ridges. Orca's profile asks for 0.42 here against 0.60 for the outer
         # wall, and using the wall width for the skin is what made ours coarse.
-        add(top, _in_order(solid_fill(top, top_w or w, filler, z, i, layer_h),
-                       region=top, w=top_w or w), monotonic=True)
+        # the top surface goes out in its own block at its own width already,
+        # so the per-path widths are stripped here rather than carried -- and
+        # `_in_order` sorts bare polylines, not pairs
+        tw = top_w or w
+        add(top, _in_order([p for p, _ in solid_fill(top, tw, filler, z, i,
+                                                     layer_h)],
+                           region=top, w=tw), monotonic=True)
         if iron:
             # ironing follows the skin it is smoothing, so it goes last and in
             # the same order; tagged so the emitter can drop the flow
@@ -356,7 +380,8 @@ def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
                 fill.extend(extra)
                 st_fillet[0] = st_fillet[0] + len(extra)
 
-    return walls, fill, anchors, atomic, mono, iron_paths, bridges
+    return (walls, fill, anchors, atomic, mono, iron_paths, bridges,
+            atomic_roles)
 
 
 def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
@@ -435,7 +460,8 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
                     regions[li] = reg
                     inners[li] = inner_of(reg)
 
-        walls, fill, anchors, atomic, mono, iron_paths, bridges = layer_paths(
+        (walls, fill, anchors, atomic, mono, iron_paths, bridges,
+         atomic_roles) = layer_paths(
             regions, li, w, wall_loops, filler, density, z, overlap, anchor,
             top_shell, bottom_shell, inners, iron, s.get('top_width'),
             prev_paths, fillet, st_fillet, layer)
@@ -489,7 +515,8 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
             r, _ = R.walk(grp, start=start_at, legal=legal, turn=True,
                           swerve_r=w / 2, atomic=keep,
                           roles=[grole] * len(grp),
-                          atomic_roles=["solid"] * len(keep))
+                          atomic_roles=(atomic_roles[:len(keep)] if keep
+                                        else []))
             if r:
                 runs.extend(r)
                 start_at = np.asarray(r[-1][0])[-1]
@@ -592,21 +619,32 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
                 pos = pts[-1]
                 continue
 
-            g.append("M204 S%d" % ACCEL.get(prole or "wall", ACCEL["wall"]))
+            # A role is either a name, or (name, width) when this run's bead
+            # is not the block's width -- a ribbon too thin for two beads gets
+            # the one width `beading` chose for it, and extruding that at the
+            # block's 0.60 would be 11% fat on a surface you can see. The
+            # router breaks a run whenever the role changes, so a differing
+            # width is already alone in its run by the time it arrives.
+            if isinstance(prole, tuple):
+                pname, pw = prole[0], round(float(prole[1]), 4)
+                pepm = _e_per_mm(pw, layer, machine)
+            else:
+                pname, pw, pepm = prole, w, epm
+            g.append("M204 S%d" % ACCEL.get(pname or "wall", ACCEL["wall"]))
             g.append(f"; FEATURE: {role}")
-            g.append(f"; LINE_WIDTH: {w}")
+            g.append(f"; LINE_WIDTH: {pw}")
             seg = np.linalg.norm(np.diff(pts, axis=0), axis=1)
             carry, cur_f = 0.0, None
             for (x, y), dd in zip(pts[1:], seg):
                 carry += dd
                 if carry < 0.02:
                     continue
-                e = carry * epm
+                e = carry * pepm
                 st["filament_mm"] += e
                 st["extruded_mm"] += carry
                 carry = 0.0
-                use_f = (feed if prole in (None, "wall")
-                         else (f_solid if prole == "solid" else f_sparse))
+                use_f = (feed if pname in (None, "wall")
+                         else (f_solid if pname == "solid" else f_sparse))
                 g.append(f"G1 X{x:.3f} Y{y:.3f} E{e:.5f}"
                          + (f" F{use_f}" if use_f != cur_f else ""))
                 cur_f = use_f

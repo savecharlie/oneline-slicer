@@ -56,6 +56,22 @@ against path × width × layer, all from the same assumption, so it can see an
 inconsistency and never a wrong premise. The coverage check above is the one
 that is independent; keep using it.
 
+Then the ribbon's bead needed its own **width**, and the emitter picked flow
+per ROLE block — one `_e_per_mm` for solid, one for the bridge, one for the
+top — so a 0.545 mm bead was going down at 0.60. A role now may be
+`(name, width)` instead of `name`, and since the router *already* breaks a run
+whenever the role changes, a differing width lands in its own run for free.
+Nothing new was built; the channel was there since `fbd5842`.
+
+    layer 3 coverage    110.1% -> 100.0%, spill 9.9 -> 0.002 mm^2
+    gcode               `; LINE_WIDTH: 0.545` over 180 mm, its own bucket in
+                        the acceptance test's arithmetic
+
+(Correcting a number I put here earlier: the over-extrusion was 1.13 mm of
+filament, not 2.5 — I had used the ribbon's perimeter, 360 mm, where the bead
+runs down its centreline, 180 mm. The re-slice moved filament by 1.1 mm, which
+is what says the arithmetic is now right.)
+
 Last good build before all this: `f91e07f`.
 
 ---
@@ -79,15 +95,6 @@ Last good build before all this: `f91e07f`.
 | machine learned from gcode | `machine.py` | widths, speeds, temps, z-offset read from a file it printed |
 
 ### Not done
-- **A width carried PER PATH.** The emitter picks flow per ROLE block — one
-  `_e_per_mm` for solid, one for the bridge, one for the top. So the narrow
-  ribbon's centreline bead goes down at the solid width instead of the 0.545
-  `beading` asked for: 11.3% fat over 360 mm, 2.5 mm of filament against the
-  coupon's 1,748 (0.13% of the whole, but 11% locally on a visible ledge). It
-  shows in the coverage check as layer 3 at 110.1% where every other layer is
-  105%. This is **the next thing**, and it is not new architecture — the bridge
-  and top surfaces already get their own width-tagged block; this is one more of
-  the same. It is also half of what Arachne needs downstream.
 - **Arachne toolpath generation.** Skeleton/bead counts/transitions/half-edge
   graph all verified. `generateToolpaths` — the trapezoidation walk — is NOT
   ported. **THREE shortcut attempts have failed**, the last one clipping offset

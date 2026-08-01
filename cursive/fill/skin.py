@@ -62,6 +62,11 @@ def fill(region, w, spacing, angle=math.radians(45.0)):
     rings are struck, because they otherwise abut exactly and an exact abutment
     is a trench -- the same 0.06 mm lesson that `bead_spacing` exists for. Orca
     makes the same choice ("expand the normal infills to avoid gaps").
+
+    Returns (path, width) pairs, because a bead laid in a 0.545 mm ribbon is
+    not the same bead as the sweep next to it and the emitter has to be told
+    so. `stroke` still returns bare paths -- it is tested in isolation and only
+    ever lays one width.
     """
     from .. import path as P
 
@@ -78,7 +83,7 @@ def fill(region, w, spacing, angle=math.radians(45.0)):
         if core.is_empty or core.area < w * w:
             out += _rings(poly, w, spacing, P)       # all ribbon
             continue
-        out += stroke(core, spacing, angle=angle)
+        out += [(p, w) for p in stroke(core, spacing, angle=angle)]
         narrow = poly.difference(core)
         if narrow.is_empty or narrow.area < w * w:
             continue
@@ -114,9 +119,9 @@ def _rings(poly, w, spacing, P):
         return _centreline(poly, w)
     got = P.chain(rings, w)
     if got is None:
-        return [r for _, r in rings]
+        return [(r, w) for _, r in rings]
     pts = got[0] if isinstance(got, tuple) else got
-    return [np.asarray(pts, float)] if len(pts) >= 2 else []
+    return [(np.asarray(pts, float), w)] if len(pts) >= 2 else []
 
 
 def _centreline(poly, w):
@@ -134,12 +139,9 @@ def _centreline(poly, w):
     than sweeping it (a 45-degree sweep spent 95% of its path walking between
     slivers on opposite sides of the part).
 
-    KNOWN AND NOT HIDDEN: the emitter picks flow per ROLE block, so this bead
-    is extruded at the solid width, not at the width beading asked for. On the
-    coupon that is 360 mm of path laid 0.5399/0.4849 = 11.3% fat -- 2.5 mm of
-    filament against the part's 1,956, i.e. 0.13% of the whole, but 11% locally
-    on a visible ledge. Carrying a width per path is the fix and it is the same
-    block the bridge and top surfaces already get; it is not written yet.
+    The width beading names travels WITH the curve, because it is not the width
+    of anything else on the layer -- 0.545 against the 0.60 the solid block is
+    extruding at is 11.3% of flow, and on a visible ledge that is a ridge.
     """
     from ..beading import BeadingStrategy
 
@@ -150,7 +152,7 @@ def _centreline(poly, w):
     if not bead.bead_widths:
         return []
     out = []
-    for d in bead.toolpath_locations:
+    for d, bw in zip(bead.toolpath_locations, bead.bead_widths):
         try:
             curve = poly.exterior.offset_curve(-d)
         except Exception:
@@ -159,7 +161,7 @@ def _centreline(poly, w):
                   else list(getattr(curve, "geoms", []))):
             a = np.asarray(g.coords, float)
             if len(a) >= 2:
-                out.append(a)
+                out.append((a, float(bw)))
     return out
 
 
