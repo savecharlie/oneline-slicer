@@ -30,6 +30,7 @@ from shapely.geometry import LineString, Point
 from . import path as P
 from . import route as R
 from . import bridge as BR
+from . import inside as I
 from . import compensate as CO
 from .fill import dispatch as D
 from .machine import render_preamble
@@ -694,14 +695,55 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
                 cur_f = feed
             pos = lead[-1]
 
-        first = runs[0][0][0]
-        if pos is None or float(np.hypot(*(np.asarray(first) - pos))) > MAX_CONNECT:
+        def hop_to(target, cur):
+            """Get the nozzle from `cur` to `target`. Around, never over.
+
+            EVERY hop in this emitter goes through here. There were eight
+            separate places that lifted-and-crossed, and patching the one in
+            the run loop left the bore still being jumped on layers 3 and 6 --
+            the approach to a layer's first run, and the hops into the bridge,
+            top-surface and ironing blocks, all had their own copy.
+
+            Ivy, watching the first layer: "the fill is jumping the hole. Not
+            going around it." `skin.stroke` has always routed around holes;
+            the emitter never did. `inside.route` is the same tool. If it finds
+            a way through material we follow it with the nozzle DOWN -- a dry
+            drag rather than a lift, and it never crosses air. If the region
+            genuinely is in two pieces it returns None and we lift, which is
+            the rule everywhere here: the bead breaks only where the object
+            does.
+            """
+            target = np.asarray(target, float)
+            if cur is not None and reg is not None:
+                cur = np.asarray(cur, float)
+                if float(np.hypot(*(target - cur))) > 1e-9:
+                    try:
+                        if not reg.covers(LineString([cur, target])):
+                            mid = I.route(cur, target, reg)
+                            if mid is not None:
+                                path = np.vstack([[cur], np.asarray(mid, float),
+                                                  [target]])
+                                d = float(np.linalg.norm(np.diff(path, axis=0),
+                                                         axis=1).sum())
+                                st["around_mm"] = st.get("around_mm", 0.0) + d
+                                st["around_moves"] = st.get("around_moves", 0) + 1
+                                g.append("; FEATURE: Custom")
+                                for x, y in path[1:]:
+                                    g.append(f"G1 X{x:.3f} Y{y:.3f} F{f_travel}")
+                                return target
+                    except Exception:
+                        pass
             st["travels"] += 1
             g.extend([f"G1 E-{retract:.3f} F1800",
                       f"G1 Z{z + zoff + hop:.3f}",
-                      f"G1 X{first[0]:.3f} Y{first[1]:.3f} F{f_travel}",
+                      f"G1 X{target[0]:.3f} Y{target[1]:.3f} F{f_travel}",
                       f"G1 Z{z + zoff:.3f}",
                       f"G1 E{retract:.3f} F1800"])
+            return target
+
+        first = runs[0][0][0]
+        if pos is None or float(np.hypot(*(np.asarray(first) - pos))) > MAX_CONNECT:
+            pos = hop_to(first, pos)
         pos = np.asarray(first, float)
 
         for _it in runs:
@@ -713,14 +755,7 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
             role = ("Sparse infill" if kind == "required" and len(pts) < 4
                     else "Outer wall")
             if kind == "travel":
-                # too long, or it would cross air: lift and go
-                st["travels"] += 1
-                g.extend([f"G1 E-{retract:.3f} F1800",
-                          f"G1 Z{z + zoff + hop:.3f}",
-                          f"G1 X{pts[-1][0]:.3f} Y{pts[-1][1]:.3f} F{f_travel}",
-                          f"G1 Z{z + zoff:.3f}",
-                          f"G1 E{retract:.3f} F1800"])
-                pos = pts[-1]
+                pos = hop_to(pts[-1], pos)
                 continue
 
             if kind == "retrace":
@@ -809,12 +844,7 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
                 strip = np.asarray(strip, float)
                 if len(strip) < 2:
                     continue
-                st["travels"] += 1
-                g.extend([f"G1 E-{retract:.3f} F1800",
-                          f"G1 Z{z + zoff + hop:.3f}",
-                          f"G1 X{strip[0][0]:.3f} Y{strip[0][1]:.3f} F{f_travel}",
-                          f"G1 Z{z + zoff:.3f}",
-                          f"G1 E{retract:.3f} F1800"])
+                pos = hop_to(strip[0], pos)
                 # FULL COOLING -- a bridge droops because it stays molten
                 # while spanning; max fan freezes it as it lands. Orca
                 # drives M106 S255 here. We never touched the fan at all,
@@ -858,12 +888,7 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
                                  f"E{d * epm_top:.5f} F{feed}")
                         st["filament_mm"] += d * epm_top
             if not ok:
-                st["travels"] += 1
-                g.extend([f"G1 E-{retract:.3f} F1800",
-                          f"G1 Z{z + zoff + hop:.3f}",
-                          f"G1 X{strip[0][0]:.3f} Y{strip[0][1]:.3f} F{f_travel}",
-                          f"G1 Z{z + zoff:.3f}",
-                          f"G1 E{retract:.3f} F1800"])
+                pos = hop_to(strip[0], pos)
             # FAN OFF on the face you look at: the plastic stays molten a
             # moment longer and self-levels. Orca runs M106 S0 through its
             # top surface. Full fan on the bridge, none on the top.
@@ -893,12 +918,7 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
             strip = np.asarray(strip, float)
             if len(strip) < 2:
                 continue
-            st["travels"] += 1
-            g.extend([f"G1 E-{retract:.3f} F1800",
-                      f"G1 Z{z + zoff + hop:.3f}",
-                      f"G1 X{strip[0][0]:.3f} Y{strip[0][1]:.3f} F{f_travel}",
-                      f"G1 Z{z + zoff:.3f}",
-                      f"G1 E{retract:.3f} F1800"])
+            pos = hop_to(strip[0], pos)
             g.append("; FEATURE: Ironing")
             g.append(f"; LINE_WIDTH: {FillIroning.SPACING}")
             e_iron = epm * FillIroning.FLOW
