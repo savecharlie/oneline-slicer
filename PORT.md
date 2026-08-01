@@ -64,9 +64,29 @@ The thing every pattern needs, so it comes before the rest of the patterns.
       *anchoring* (`infill_anchor` = 400%, `infill_anchor_max` = 20 mm — run a
       bounded distance along the wall so infill is welded to it, not merely
       touching). That is a real quality feature and it wants its own job.
-- [ ] `Fill/Fill.cpp` (1,739) → `oneline/fill/dispatch.py`
-      Which pattern for which surface, density resolution, sparse vs solid vs
-      top/bottom.
+- [x] `Fill/Fill.cpp` (1,739) → `oneline/fill/dispatch.py`
+      `group_fills`' decision table: which pattern and density for top, bottom,
+      internal-solid, sparse and bridge, plus role, angle source and anchoring.
+      Skipped: the infill-rotation *template metalanguage* (~330 lines of regex
+      DSL letting a profile write "45,-45,90/2" to drive angle per layer); the
+      default path through it is one line and that is what is ported. Also
+      skipped: multi-extruder assignment, lattice/locked-zag skin params.
+      **Plus geometry Orca does not do here.** Orca arrives at `group_fills`
+      with surfaces already tagged by its slicing stage; our layers are bare
+      polygons, so `classify()` derives the tags from the layer stack --
+      top = this layer minus the one above, bottom = minus the one below,
+      internal solid = the union over each shell offset (per offset, not one
+      lookahead, so a hole opening three layers up still thickens this one).
+      Verified against a 20 mm cube with an 8x8x4 void: the layer under the
+      void classifies TOP at 64.00 mm2 and the one over it BOTTOM at 64.00 mm2
+      -- the void cross-section exactly -- and the solid shell is exactly
+      `top_shell` layers thick. Picture: `examples/out/classify_phase1.png`.
+      **The subtlety that matters here specifically:** sparse infill spacing is
+      computed at the object's NOMINAL layer height, never the current layer's,
+      "so that internal infill will be aligned over all layers" (their comment).
+      With adaptive layer height -- non-negotiable on this printer -- a spacing
+      derived from the current height drifts and sparse infill stops landing on
+      the layer below. Solid and bridge do the opposite, deliberately.
 - **Result.** The test as written — "reproduce Phase 0's numbers exactly" — was
   the wrong test, because Phase 0's numbers came from constants I had *guessed*
   rather than read. Reading them changed two:

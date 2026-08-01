@@ -37,3 +37,9 @@ oneline/fill/base.py
        (_adjust_solid_spacing, _infill_direction, _layer_angle,
         extended_object_bounding_box, the fill_surface boundary offset)
     <- src/libslic3r/Point.hpp (align_to_grid)
+
+oneline/fill/dispatch.py
+    <- src/libslic3r/Fill/Fill.cpp (group_fills, SurfaceFillParams)
+       Surface classification is ours: Orca receives surfaces already tagged
+       by its slicing stage, so classify() derives the tags from the layer
+       stack instead.
