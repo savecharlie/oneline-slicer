@@ -101,11 +101,46 @@ def node_network(paths):
             if g.geom_type == "LineString" and g.length > MIN_EDGE]
 
 
-def build(paths):
-    """Noded network -> a MultiGraph whose edges carry their geometry."""
+def build(paths, atomic=()):
+    """Noded network -> a MultiGraph whose edges carry their geometry.
+
+    `atomic` paths are NOT noded and become ONE edge each, so the walk must
+    traverse them end to end in the order they were built.
+
+    This exists because of the top surface. Orca's monotonic skin is smooth
+    because its lines are laid in strict adjacency order -- each new bead
+    against the previous one's warm edge. We build the skin as a serpentine
+    that already has that order, and then the router THREW IT AWAY: noding
+    split the strip into edges and the Euler circuit re-ordered them freely.
+    Measured on the coupon's top layer, consecutive runs came out a median
+    10.97 mm apart when they should be 0.60 -- adjacent lines printed minutes
+    apart, which is exactly the rough surface Ivy was looking at.
+
+    A single continuous bead and a monotonic surface are in genuine tension:
+    one wants freedom to re-order, the other forbids it. Atomic edges are the
+    reconciliation -- the strip keeps its internal order, and the circuit still
+    gets to choose when to enter it and where to go next.
+    """
     import networkx as nx
 
     G = nx.MultiGraph()
+    for arr in atomic:
+        arr = np.asarray(arr, float)
+        if len(arr) < 2:
+            continue
+        a, b = _key(arr[0]), _key(arr[-1])
+        L = _length(arr)
+        if L <= MIN_EDGE:
+            continue
+        if a == b:
+            # a closed atomic strip still needs two nodes to be enterable
+            half = len(arr) // 2
+            G.add_edge(a, _key(arr[half]), geom=arr[:half + 1],
+                       length=_length(arr[:half + 1]), kind="required")
+            G.add_edge(_key(arr[half]), b, geom=arr[half:],
+                       length=_length(arr[half:]), kind="required")
+            continue
+        G.add_edge(a, b, geom=arr, length=L, kind="required")
     for arr in node_network(paths):
         a, b = _key(arr[0]), _key(arr[-1])
         length = float(np.linalg.norm(np.diff(arr, axis=0), axis=1).sum())
@@ -271,12 +306,12 @@ def circuit(G, start=None):
 
 
 def walk(paths, start=None, legal=None, limit=float("inf"),
-         turn=True, swerve_r=0.0):
+         turn=True, swerve_r=0.0, atomic=()):
     """The whole pipeline: node, connect, fix parity, walk.
 
     Returns (runs, stats) where runs is a list of (Nx2 points, kind).
     """
-    G = build(paths)
+    G = build(paths, atomic)
     if G.number_of_edges() == 0:
         return [], dict(edges=0)
 

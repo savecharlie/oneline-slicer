@@ -95,12 +95,12 @@ def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
     # anything on the layer -- leaving it unanchored took the coupon from 72
     # zero-flow moves to 1,435. Anchoring is what turns a loose end from an
     # odd-degree T-junction into part of the walk.
-    fill, anchors = [], []
+    fill, anchors, atomic = [], [], []
 
-    def add(region, paths):
+    def add(region, paths, keep_order=False):
         if not paths:
             return
-        fill.extend(paths)
+        (atomic if keep_order else fill).extend(paths)
         if not anchor:
             return
         bnd = fill_boundary(region, w, 0.0)
@@ -108,11 +108,12 @@ def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
             anchors.extend(R.anchor_ends(paths, bnd))
 
     if solid is not None and not solid.is_empty:
-        add(solid, solid_fill(solid, w, filler, z, i))
+        # keep_order: the skin's adjacency IS its smoothness
+        add(solid, solid_fill(solid, w, filler, z, i), keep_order=True)
     sparse = cls.get(D.SPARSE)
     if sparse is not None and not sparse.is_empty:
         add(sparse, filler.fill(sparse, density=density, z=z, layer_id=i))
-    return walls, fill, anchors
+    return walls, fill, anchors, atomic
 
 
 def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
@@ -156,7 +157,7 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
         if reg is None or reg.is_empty:
             continue
 
-        walls, fill, anchors = layer_paths(
+        walls, fill, anchors, atomic = layer_paths(
             regions, li, w, wall_loops, filler, density, z, overlap, anchor,
             top_shell, bottom_shell, inners)
         paths = list(walls) + list(fill) + list(anchors)
@@ -180,7 +181,7 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
             return bool(_reg.covers(LineString([a, b])))
 
         runs, _ = R.walk(paths, start=pos, legal=legal,
-                         turn=True, swerve_r=w / 2)
+                         turn=True, swerve_r=w / 2, atomic=atomic)
         runs = R.stitch(runs)
         if not runs:
             continue

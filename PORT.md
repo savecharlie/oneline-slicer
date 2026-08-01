@@ -664,6 +664,43 @@ Orca's 1564.0 mm, **+9.4%**. Anchoring accounts for about half. The remaining
 monotonic ordering -- and it must be explained before any speed claim, because
 a faster print that laid 9% more plastic has proved nothing.
 
+## The top surface, and a real tension  (Ivy, Jul 31: "see how they do it")
+
+The first printed top skin was not smooth. Orca's is, and the reason is NOT the
+pattern -- it is the **order**. Their traversal sets `going_up = it->is_low()`
+and walks left to right, so the path zig-zags up one line and down the next
+while the LINES are laid in strict adjacency order. Direction alternates; order
+does not. Each new bead lands against the previous one's warm edge.
+
+Ours was rough because we handed the router a bag of independent lines and the
+Euler circuit laid them in whatever order suited the walk. Measured on the
+coupon's top layer, consecutive skin runs came out a median **10.97 mm** apart
+where adjacent means **0.60**. Same geometry, same material, worse surface,
+purely from ordering.
+
+Two changes, both measured by Spearman rank correlation between a skin line's
+position and when it was printed (1.0 = perfectly monotonic):
+
+| | rho |
+|---|---|
+| router free to re-order | **0.131** -- essentially random |
+| serpentine strips, still noded | (halved the gap, but the router still re-ordered) |
+| serpentine + **atomic** edges | **0.729** |
+
+`route.build(paths, atomic=...)` adds a path as ONE edge without noding, so the
+walk must traverse it end to end. That is the reconciliation of a real tension:
+**a single continuous bead wants freedom to re-order; a monotonic surface
+forbids it.** An atomic edge keeps the strip's internal order while leaving the
+circuit free to choose when to enter it.
+
+**Why it is 0.729 and not 1.0, and what to do about it.** The bore splits the
+surface into several strips. Each strip is internally perfect; the router still
+picks the order BETWEEN strips freely. Forcing that too means the top layer
+cannot be freely routed at all -- which is exactly what Ivy proposed at the
+outset ("at least for the last layer"). That is the next change: emit
+top-surface strips as their own ordered pass, accepting one break in continuity
+on the visible layer, because on the layer you can see, surface wins.
+
 ## Phase 5 — integration
 
 - [ ] Route infill + supports + walls through one spanning-tree walk per layer

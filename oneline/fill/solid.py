@@ -49,7 +49,8 @@ class FillSolid(Fill):
         if params.get("solid"):
             spacing = adjust_solid_spacing(width, spacing)
 
-        out = []
+        # Collect the lines column by column, keeping them in x order.
+        cols = []
         n = int(width / spacing) + 2
         for k in range(n):
             x = minx + k * spacing
@@ -58,8 +59,63 @@ class FillSolid(Fill):
                 continue
             parts = ([clipped] if clipped.geom_type == "LineString"
                      else list(getattr(clipped, "geoms", [])))
-            for p in parts:
-                if p.geom_type != "LineString" or p.length < spacing * 0.5:
+            segs = [np.asarray(p.coords, float) for p in parts
+                    if p.geom_type == "LineString" and p.length >= spacing * 0.5]
+            if segs:
+                cols.append(segs)
+        return self._serpentine(cols, region, spacing)
+
+    def _serpentine(self, cols, region, spacing):
+        """Join the lines into strips laid strictly in order, alternating.
+
+        This is the ORDERING half of Orca's monotonic top surface, and the
+        ordering is the whole of it. Their traversal sets
+        `going_up = it->is_low()` and walks left to right -- so the path zig-zags
+        up one line and down the next while the LINES are laid in strict
+        adjacency order. Direction alternates; order does not.
+
+        That is why our first top skins came out rough. Handing the router a bag
+        of independent lines let the Euler circuit lay them in whatever order
+        suited the walk, so each new line landed against plastic that had cooled
+        minutes earlier and the overlap direction was arbitrary. Same geometry,
+        same material, visibly worse surface.
+
+        A break in the strip is not a failure -- Orca splits into separate
+        monotonic regions for exactly the same reason, when a line's neighbour
+        is not a single clean overlap. We break when the hop to the next line
+        would leave the region.
+
+        Bonus, and it is not small: a strip has TWO loose ends instead of two
+        per line, so anchoring has almost nothing left to pair.
+        """
+        from shapely.geometry import LineString
+
+        out, strip, last_end = [], None, None
+        for segs in cols:
+            # within a column take the piece nearest the running end
+            if last_end is not None and len(segs) > 1:
+                segs = sorted(segs, key=lambda a: min(
+                    float(np.hypot(*(a[0] - last_end))),
+                    float(np.hypot(*(a[-1] - last_end)))))
+            seg = segs[0]
+            if last_end is not None:
+                # enter this line at whichever end is closer -- that is the
+                # alternation, and it falls out rather than being imposed
+                if (np.hypot(*(seg[-1] - last_end))
+                        < np.hypot(*(seg[0] - last_end))):
+                    seg = seg[::-1]
+                hop = LineString([last_end, seg[0]])
+                if hop.length <= spacing * 2.5 and region.covers(hop):
+                    strip = np.vstack([strip, seg])
+                    last_end = seg[-1]
+                    for extra in segs[1:]:
+                        out.append(extra)
                     continue
-                out.append(np.asarray(p.coords, float))
+            if strip is not None:
+                out.append(strip)
+            strip, last_end = seg, seg[-1]
+            for extra in segs[1:]:
+                out.append(extra)
+        if strip is not None:
+            out.append(strip)
         return out
