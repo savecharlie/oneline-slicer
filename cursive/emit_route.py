@@ -43,6 +43,14 @@ BRIDGE_FLOW = 1.1
 #: internal_bridge_speed = 150% of bridge_speed 20 -> 30 mm/s, measured in
 #: their emitted gcode
 BRIDGE_SPEED = 30.0
+
+#: Acceleration per feature, mm/s^2, read off an Orca slice of the same part.
+#: We emitted M204 twice in a whole file and ran everything at 6000; Orca emits
+#: it 463 times and uses 2000-2500 on every surface you can SEE. On a
+#: bedslinger the bed IS the part, so acceleration shakes the object while it
+#: is being built. That is ringing, and it is why their walls are smoother.
+ACCEL = {"wall": 2500, "inner": 2000, "top": 2000, "bridge": 1000,
+         "solid": 2000, "infill": 6000, "skirt": 6000}
 #: how many layers ahead a roof pulls a floor toward itself
 FILLET_LAYERS = 6
 #: How far a layer may reach beyond material that already exists.
@@ -180,7 +188,7 @@ def solid_fill(region, w, filler, z, layer_id):
 def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
                 z=0.0, overlap=1.5, anchor=True, top_shell=4, bottom_shell=3,
                 inners=None, iron=False, top_w=None, below_paths=None,
-                fillet=True, st_fillet=None, layer_h=0.2):
+                fillet=False, st_fillet=None, layer_h=0.2):
     """Everything this layer must print, as polylines ready for the router.
 
     `overlap` is in line widths and it is not a free parameter -- it was swept.
@@ -347,7 +355,7 @@ def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
 
 def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
          wall_loops=3, brim=0, skirt=2, skirt_gap=2.0, pause_layers=(), overlap=1.5, anchor=True,
-         top_shell=4, bottom_shell=3, iron=False, fillet=True,
+         top_shell=4, bottom_shell=3, iron=False, fillet=False,
          compensate=True):
     s = machine.s
     layer = s["layer_height"]
@@ -437,13 +445,34 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
         n_wall = len(walls) + (brim if (brim and li == 0) else 0)
         roles = (["wall"] * n_wall
                  + ["infill"] * max(len(paths) - n_wall, 0))
-        runs, _ = R.walk(paths, start=(lead[-1] if lead is not None
-                                       and len(lead) >= 2 else pos),
-                         legal=legal,
-                         turn=True, swerve_r=w / 2, atomic=atomic,
-                         roles=roles,
-                         atomic_roles=["solid"] * len(atomic))
+        # TWO WALKS, walls then infill. Orca lays walls first (moves 1-12 on a
+        # layer) and pours infill into the box; ours went infill-first, so
+        # infill was deposited into open air at its edges, cooled, and the wall
+        # then had to bond against a cold face.
+        #
+        # Setting the walk's START point does NOT fix this -- Hierholzer builds
+        # a circuit out of sub-tours, so where it begins says almost nothing
+        # about the order things come out. Tried it; the walls moved LATER.
+        #
+        # This costs no travel: infill starts inside the walls, so the hop from
+        # the last wall to the first infill line is short and over material.
+        nw = len(walls)
+        start_at = (lead[-1] if lead is not None and len(lead) >= 2 else pos)
+        runs = []
+        for grp, grole, keep in ((list(paths[:nw]), "wall", ()),
+                                 (list(paths[nw:]), "infill", atomic)):
+            if not grp and not keep:
+                continue
+            r, _ = R.walk(grp, start=start_at, legal=legal, turn=True,
+                          swerve_r=w / 2, atomic=keep,
+                          roles=[grole] * len(grp),
+                          atomic_roles=["solid"] * len(keep))
+            if r:
+                runs.extend(r)
+                start_at = np.asarray(r[-1][0])[-1]
         runs = R.stitch(runs)
+        # kiss the corners rather than crank round them
+        runs = R.kiss_corners(runs, w * 0.5)
         if not runs:
             continue
 
@@ -482,6 +511,7 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
                       f"G1 X{lead[0][0]:.3f} Y{lead[0][1]:.3f} F{f_travel}",
                       f"G1 Z{z + zoff:.3f}",
                       f"G1 E{retract:.3f} F1800"])
+            g.append("M204 S%d" % ACCEL["skirt"])
             g.append("; FEATURE: Skirt")
             g.append(f"; LINE_WIDTH: {w}")
             seg = np.linalg.norm(np.diff(lead, axis=0), axis=1)
@@ -539,6 +569,7 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
                 pos = pts[-1]
                 continue
 
+            g.append("M204 S%d" % ACCEL.get(prole or "wall", ACCEL["wall"]))
             g.append(f"; FEATURE: {role}")
             g.append(f"; LINE_WIDTH: {w}")
             seg = np.linalg.norm(np.diff(pts, axis=0), axis=1)
@@ -586,6 +617,12 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
                           f"G1 X{strip[0][0]:.3f} Y{strip[0][1]:.3f} F{f_travel}",
                           f"G1 Z{z + zoff:.3f}",
                           f"G1 E{retract:.3f} F1800"])
+                # FULL COOLING -- a bridge droops because it stays molten
+                # while spanning; max fan freezes it as it lands. Orca
+                # drives M106 S255 here. We never touched the fan at all,
+                # and I built a floor underneath instead of cooling it.
+                g.append("M106 S255")
+                g.append("M204 S%d" % ACCEL["bridge"])
                 g.append("; FEATURE: Internal Bridge")
                 g.append(f"; LINE_WIDTH: {bw}")
                 seg = np.linalg.norm(np.diff(strip, axis=0), axis=1)
@@ -628,6 +665,11 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
                           f"G1 X{strip[0][0]:.3f} Y{strip[0][1]:.3f} F{f_travel}",
                           f"G1 Z{z + zoff:.3f}",
                           f"G1 E{retract:.3f} F1800"])
+            # FAN OFF on the face you look at: the plastic stays molten a
+            # moment longer and self-levels. Orca runs M106 S0 through its
+            # top surface. Full fan on the bridge, none on the top.
+            g.append("M106 S0")
+            g.append("M204 S%d" % ACCEL["top"])
             g.append("; FEATURE: Top surface")
             g.append(f"; LINE_WIDTH: {w_top}")
             seg = np.linalg.norm(np.diff(strip, axis=0), axis=1)

@@ -21,7 +21,7 @@ from shapely.geometry import Polygon, MultiPolygon, LineString
 from shapely.ops import unary_union
 
 
-def rings_of(region, w, max_levels=64, spacing=None):
+def rings_of(region, w, max_levels=64, spacing=None, inner_w=None):
     """Iso-contours of `region`, as (level, ring) closed arrays.
 
     The FIRST bead's centreline sits half a WIDTH inside the boundary, so its
@@ -38,8 +38,20 @@ def rings_of(region, w, max_levels=64, spacing=None):
     """
     sp = w if spacing is None else spacing
     out = []
+    depths = []
+    d = w * 0.5
     for i in range(max_levels):
-        d = w * 0.5 + i * sp
+        depths.append(d)
+        # the OUTER wall is wider than the inner ones (0.6 vs 0.45 on this
+        # profile), so the step from loop 0 to loop 1 is the mean of the two
+        # widths less the rounding, and every step after that is the inner
+        # spacing. Orca's measured gaps: 0.50, then 0.39, 0.39.
+        if i == 0 and inner_w:
+            d += (w + inner_w) * 0.5 - (w - sp)
+        else:
+            d += (inner_w - (w - sp)) if inner_w else sp
+    for i in range(max_levels):
+        d = depths[i]
         shrunk = region.buffer(-d, join_style=2, mitre_limit=2.0)
         if shrunk.is_empty:
             break

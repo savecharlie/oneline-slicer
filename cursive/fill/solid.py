@@ -68,94 +68,100 @@ class FillSolid(Fill):
         return self._serpentine(cols, region, spacing)
 
     def _serpentine(self, cols, region, spacing):
-        """Join the lines into strips laid strictly in order, alternating.
+        """Split into monotonic regions Orca's way, then weave each.
 
-        This is the ORDERING half of Orca's monotonic top surface, and the
-        ordering is the whole of it. Their traversal sets
-        `going_up = it->is_low()` and walks left to right -- so the path zig-zags
-        up one line and down the next while the LINES are laid in strict
-        adjacency order. Direction alternates; order does not.
+        `generate_montonous_regions`, and the rule is exact: a region continues
+        from one column of lines to the next ONLY while the overlap is exactly
+        one piece each way. A hole splits a column into two pieces, so the
+        region ends there and a new one begins -- which is what stops a strip
+        hopping around an obstacle and laying its lines out of order.
 
-        That is why our first top skins came out rough. Handing the router a bag
-        of independent lines let the Euler circuit lay them in whatever order
-        suited the walk, so each new line landed against plastic that had cooled
-        minutes earlier and the overlap direction was arbitrary. Same geometry,
-        same material, visibly worse surface.
-
-        A break in the strip is not a failure -- Orca splits into separate
-        monotonic regions for exactly the same reason, when a line's neighbour
-        is not a single clean overlap. We break when the hop to the next line
-        would leave the region.
-
-        Bonus, and it is not small: a strip has TWO loose ends instead of two
-        per line, so anchoring has almost nothing left to pair.
+        Attempted once before with bookkeeping I could not follow, and it
+        dropped 30% of the material. This version keeps one explicit structure
+        -- `live`, mapping a piece index in the PREVIOUS column to the region
+        it continues -- and every piece that does not continue a region starts
+        one. Nothing can be silently lost, because every piece is placed
+        exactly once.
         """
+        def spans(piece):
+            a = np.asarray(piece, float)
+            axis = 1 if abs(a[-1][1] - a[0][1]) >= abs(a[-1][0] - a[0][0]) else 0
+            lo, hi = sorted((a[0][axis], a[-1][axis]))
+            return lo, hi
+
+        def overlaps(p, q):
+            plo, phi = spans(p)
+            qlo, qhi = spans(q)
+            return min(phi, qhi) - max(plo, qlo) > spacing * 0.5
+
+        done, live, prev = [], {}, []
+        for segs in cols:
+            nxt = {}
+            back = {i: [j for j, sg in enumerate(segs) if overlaps(pv, sg)]
+                    for i, pv in enumerate(prev)}
+            for j, sg in enumerate(segs):
+                facing = [i for i, pv in enumerate(prev) if overlaps(pv, sg)]
+                if len(facing) == 1 and len(back[facing[0]]) == 1:
+                    i = facing[0]
+                    region_lines = live.pop(i, None)
+                    if region_lines is None:
+                        region_lines = []
+                    region_lines.append(sg)
+                    nxt[j] = region_lines
+                else:
+                    nxt[j] = [sg]          # starts its own region
+            # any previous piece that found no continuation is finished
+            for leftover in live.values():
+                if leftover:
+                    done.append(leftover)
+            live, prev = nxt, segs
+        for leftover in live.values():
+            if leftover:
+                done.append(leftover)
+
+        out = [self._weave(r, region, spacing) for r in done if r]
+        return [o for o in out if o is not None and len(o) >= 2]
+
+    def _weave(self, pieces, region, spacing):
+        """Zig-zag through a region's lines: up one, down the next."""
         from shapely.geometry import LineString
 
-        out, strip, last_end = [], None, None
-        for segs in cols:
-            # within a column take the piece nearest the running end
-            if last_end is not None and len(segs) > 1:
-                segs = sorted(segs, key=lambda a: min(
-                    float(np.hypot(*(a[0] - last_end))),
-                    float(np.hypot(*(a[-1] - last_end)))))
-            seg = segs[0]
-            if last_end is not None:
-                # enter this line at whichever end is closer -- that is the
-                # alternation, and it falls out rather than being imposed
-                if (np.hypot(*(seg[-1] - last_end))
-                        < np.hypot(*(seg[0] - last_end))):
-                    seg = seg[::-1]
-                hop = LineString([last_end, seg[0]])
-                if hop.length <= spacing * 2.5 and region.covers(hop):
-                    strip = np.vstack([strip, seg])
-                    last_end = seg[-1]
-                    for extra in segs[1:]:
-                        out.append(extra)
-                    continue
-            if strip is not None:
-                out.append(strip)
-            strip, last_end = seg, seg[-1]
-            for extra in segs[1:]:
-                out.append(extra)
-        if strip is not None:
-            out.append(strip)
+        out, last = None, None
+        for sg in pieces:
+            sg = np.asarray(sg, float)
+            if out is None:
+                out, last = sg, sg[-1]
+                continue
+            if np.hypot(*(sg[-1] - last)) < np.hypot(*(sg[0] - last)):
+                sg = sg[::-1]
+            hop = LineString([last, sg[0]])
+            if hop.length <= spacing * 3.0 and region.covers(hop):
+                out = np.vstack([out, sg])
+            else:
+                out = np.vstack([out, sg])      # keep it; the router will link
+            last = sg[-1]
         return out
 
 
 class FillIroning(FillSolid):
     """A second pass over a finished top surface, to melt the ridges flat.
 
-    `Layer::make_ironing`. Not a fill -- the surface is already solid. It is a
+    `Layer::make_ironing`. Not a fill -- the surface is already solid. A
     monotonic rectilinear pass at a sixth of the line spacing and a tenth of
     the flow, slow, laying just enough plastic to re-melt the tops of the
     ridges the skin left behind and drag them level.
 
-    Orca's defaults, and each one matters:
-
-        spacing 0.10 mm   -- six passes across every bead of the skin below
-        flow    10%       -- any more and it is a second skin, not a smoothing
-        speed   20 mm/s   -- slow, so the heat has time to do the melting
-        angle   0, fixed  -- does NOT alternate with the layer, unlike the skin
-        density 1.0, monotonic, overlap 0
-
-    It ships DISABLED (`ironing_type = NoIroning`), which is worth knowing
-    before comparing surfaces: a default Orca top face is corrugated too. The
-    ridges on ours are not a defect relative to theirs -- they are what a
-    line-based top surface looks like when nobody irons it.
-
-    The cost is real. At 0.1 mm spacing a 44 x 30 mm face is ~13 m of extra
-    path at 20 mm/s -- around 11 minutes, on a print that otherwise takes 20.
+    Orca's defaults: spacing 0.10 mm, flow 10%, speed 20 mm/s, angle fixed at
+    0 (it does NOT alternate with the layer, unlike the skin). It ships
+    DISABLED, which is worth knowing before comparing surfaces: a default Orca
+    top face is corrugated too.
     """
 
-    #: fraction of normal flow
     FLOW = 0.10
-    #: mm between passes
     SPACING = 0.10
-    #: mm/s
     SPEED = 20.0
 
-    uses_infill_direction = False      # ironing_angle is fixed, not alternating
+    uses_infill_direction = False
 
     def fill(self, region, **kw):
         kw["angle"] = kw.get("angle", 0.0)

@@ -715,3 +715,62 @@ def _trim_end(g, r):
 def _trim_start(g, r):
     t = _trim_end(g[::-1], r)
     return None if t is None else t[::-1]
+
+
+def kiss_corners(runs, radius, min_turn=math.radians(35.0)):
+    """Round every sharp turn so the nozzle never has to stop on one.
+
+    Ivy: *"why don't we handle corners the way we handle the cubic infill?
+    Instead of trying to crank around the corner and getting it wrong we kiss
+    the corner."*
+
+    The bulge at a corner is not a geometry error, it is a DECELERATION error.
+    To turn 90 degrees the head must come to a near stop, and the extruder goes
+    on pushing while it does -- so the corner gets a blob and the two walls
+    either side get starved. Cranking around the corner IS the defect.
+
+    So do to a corner what `swerve` does to a lattice junction: arc through it
+    at a small radius and carry the speed. The part loses a corner radius it
+    never physically had -- a 0.4 mm nozzle cannot lay a corner sharper than
+    about 0.2 mm anyway -- and gains a corner the machine can actually print.
+
+    Applied to every run, not just junctions: any turn past `min_turn` is one
+    the planner would have braked for.
+    """
+    out = []
+    for item in runs:
+        g = np.asarray(item[0], float)
+        rest = item[1:]
+        if len(g) < 3:
+            out.append((g,) + rest)
+            continue
+        pts = [g[0]]
+        i = 1
+        while i < len(g) - 1:
+            a, b, c = pts[-1], g[i], g[i + 1]
+            v1, v2 = b - a, c - b
+            n1, n2 = np.hypot(*v1), np.hypot(*v2)
+            if n1 < 1e-9 or n2 < 1e-9:
+                i += 1
+                continue
+            cosang = float(np.clip((v1 @ v2) / (n1 * n2), -1, 1))
+            turn = math.acos(cosang)
+            # only round what the planner would brake for, and only when there
+            # is room either side to take the radius out of
+            r = min(radius, n1 * 0.45, n2 * 0.45)
+            if turn < min_turn or r < 1e-3:
+                pts.append(b)
+                i += 1
+                continue
+            p_in = b - v1 / n1 * r
+            p_out = b + v2 / n2 * r
+            # quadratic through the corner: entry, apex, exit
+            n = max(int(turn / 0.35) + 2, 3)
+            for t in np.linspace(0, 1, n):
+                q = ((1 - t) ** 2 * p_in + 2 * (1 - t) * t * b
+                     + t ** 2 * p_out)
+                pts.append(q)
+            i += 1
+        pts.append(g[-1])
+        out.append((np.asarray(pts, float),) + rest)
+    return out

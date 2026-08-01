@@ -285,3 +285,104 @@ def transition_mids(sk, strategy):
             out.append(Transition(k, edge_size - mid_pos if flipped else
                                   mid_pos, c, mid_r))
     return out
+
+
+def bead_regions(sk, max_count=8):
+    """Region that supports at least n beads, for each n. Index 1..max_count.
+
+    Reconstructed from the medial axis by its defining property: a polygon is
+    exactly the union of the inscribed circles centred on its skeleton. So the
+    part of a shape thick enough for n beads is the union of the circles whose
+    centres carry a bead count of n or more.
+
+    This is what lets a wall loop KNOW where it does not fit. Fixed-width
+    offsets have no such notion -- they march inward regardless, so at a corner,
+    where the material narrows faster than along an edge, three beads get
+    crammed into room for two. Too little and there is a void, too much and it
+    stacks proud. Ivy, on a printed part: "the corners are still hourglass
+    shaped."
+
+    Clip wall loop i to `regions[i + 1]` and it simply stops where it stops.
+    """
+    from shapely.geometry import Point
+    from shapely.ops import unary_union
+
+    # Sample ALONG the central edges, not just at the Voronoi vertices. The
+    # medial axis of a simple wedge has only a handful of vertices, so a union
+    # of circles centred on them covered 93 of the shape's 378 mm2 -- a quarter
+    # of it -- and every wall loop then got clipped away to nothing. The
+    # distance-to-boundary varies linearly along a Voronoi edge between two
+    # segments, so interpolating it is exact where it matters.
+    import numpy as np
+    step = 0.4
+    centres, radii, counts = [], [], []
+    for k, (i, j) in enumerate(sk.edges):
+        if not sk.central[k]:
+            continue
+        a, b = sk.verts[i], sk.verts[j]
+        L = float(np.hypot(*(b - a)))
+        n_s = max(int(L / step) + 1, 2)
+        for t in np.linspace(0, 1, n_s):
+            centres.append(a + (b - a) * t)
+            r = sk.dist[i] + (sk.dist[j] - sk.dist[i]) * t
+            radii.append(r)
+            counts.append(strategy_count(sk, i, j, t))
+    out = {}
+    for n in range(1, max_count + 1):
+        discs = [Point(*c).buffer(float(r), resolution=8)
+                 for c, r, cn in zip(centres, radii, counts)
+                 if cn >= n and r > 1e-6]
+        out[n] = unary_union(discs) if discs else None
+    return out
+
+
+def strategy_count(sk, i, j, t):
+    """Bead count interpolated along a central edge."""
+    a, b = sk.bead_count[i], sk.bead_count[j]
+    if a < 0:
+        return b
+    if b < 0:
+        return a
+    return int(round(a + (b - a) * t))
+
+
+def wall_paths(polygon, strategy, loops=3, layer_h=0.28):
+    """Variable wall loops: each one present only where it fits.
+
+    Returns [(level, ring)] like `path.rings_of`, so it drops into the same
+    pipeline -- but each ring is clipped to the region thick enough to hold it.
+    """
+    import numpy as np
+    from shapely.geometry import LineString
+
+    sk = build(polygon, strategy)
+    if sk is None:
+        return None
+    regions = bead_regions(sk, max_count=2 * loops + 2)
+
+    out = []
+    for i in range(loops):
+        b = strategy.compute(strategy.optimal_thickness(2 * (i + 1)))
+        depth = (b.toolpath_locations[i]
+                 if i < len(b.toolpath_locations)
+                 else strategy.optimal_width * (i + 0.5))
+        ring = polygon.buffer(-depth, join_style=2, mitre_limit=2.0)
+        if ring.is_empty:
+            break
+        keep = regions.get(2 * (i + 1))
+        polys = (ring.geoms if ring.geom_type == "MultiPolygon" else [ring])
+        for poly in polys:
+            for coords in [poly.exterior] + list(poly.interiors):
+                line = LineString(coords)
+                if keep is not None:
+                    line = line.intersection(keep)
+                if line.is_empty:
+                    continue
+                parts = ([line] if line.geom_type == "LineString"
+                         else [g for g in getattr(line, "geoms", [])
+                               if g.geom_type == "LineString"])
+                for p in parts:
+                    a = np.asarray(p.coords, float)
+                    if len(a) > 3:
+                        out.append((i, a))
+    return out
