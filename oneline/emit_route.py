@@ -96,7 +96,9 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
             reg, w, wall_loops, filler, density, z, li, overlap, anchor)
         paths = list(walls) + list(fill) + list(anchors)
         if brim and li == 0:
-            paths = list(P.brim_rings(reg, w, brim)) + paths
+            # brim_rings returns (level, ring) tuples, like rings_of
+            paths = [b[1] if isinstance(b, tuple) else b
+                     for b in P.brim_rings(reg, w, brim)] + paths
         if not paths:
             continue
 
