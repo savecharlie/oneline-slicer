@@ -64,3 +64,8 @@ oneline/arachne/skeleton.py
        (constructFromPolygons, updateIsCentral, updateBeadCount)
     Uses pyvoronoi, which wraps boost::polygon's Voronoi -- the same library
     OrcaSlicer calls, so the diagram is theirs and not an approximation of it.
+
+oneline/bridge.py
+    <- src/libslic3r/BridgeDetector.cpp (detect_angle, the candidate-angle
+       sweep). The scoring differs deliberately: theirs counts lines anchored
+       at both ENDS, ours minimises the longest unsupported SPAN.

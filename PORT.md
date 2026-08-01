@@ -774,6 +774,45 @@ Ported as `FillIroning`. On the coupon: **10,081 mm of ironing path**, filament
 cost is time: 10 m at 20 mm/s is **~8.4 minutes on a print that otherwise takes
 20**. Off by default here too, for the same reason it is off there.
 
+## Bridging the first solid layer  (Ivy, Jul 31)
+
+*"the first layer after the infill it's just trying to print across but that
+wont work. it needs to find short paths to bridge. Like a spider closing the
+gap."*
+
+Correct, and it is a distinct failure from the flow bug. The first solid layer
+above sparse infill is a **bridge** -- underneath is a lattice, not a surface --
+and lines that cross the gaps the wrong way sag, with every layer above
+inheriting the sag right up to the visible face.
+
+`oneline/bridge.py`, from `BridgeDetector::detect_angle`. Our anchor map is
+better than theirs can be: they infer it from the layer below's surfaces, we
+GENERATED the layer below's toolpaths, so `anchors_from_paths` knows where the
+plastic is strand by strand.
+
+**The scoring had to change, and the first version was useless.** Orca counts
+lines anchored at both ENDS. Transcribed literally that scored every angle at
+100%, because a clipped line always ends on the region boundary, which is the
+wall, which is always supported. What sags is the span in the MIDDLE. Rewritten
+to minimise the longest unsupported span -- ties broken on the mean, since a
+bridge fails at its worst span rather than its average.
+
+Measured on the coupon's first solid layer:
+
+| direction | worst span | mean span |
+|---|---|---|
+| **detected, 30 deg** | **14.10 mm** | **5.34 mm** |
+| 0 deg (our even layers) | 16.07 mm | 5.90 mm |
+| 90 deg (our odd layers) | 14.10 mm | 6.05 mm |
+
+So detection beats blind alternation -- and it is a second-order fix on a
+first-order problem. **Only 25% of that region has anything beneath it and the
+worst span is 14 mm.** No angle rescues a 14 mm bridge. The direction is worth
+having; what actually needs solving is that there is not enough material under
+the first solid layer. Next question to answer: what Orca does about THAT --
+`internal bridge` as a distinct surface type with its own flow and speed, and
+whether their infill densifies under solid surfaces.
+
 ## Phase 5 — integration
 
 - [ ] Route infill + supports + walls through one spanning-tree walk per layer

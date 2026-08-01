@@ -30,7 +30,9 @@ def parse(path):
     x = y = z = None
     feats, wipe, e_total = {}, 0, 0.0
     f_now = None
-    path_len, iron_len = [0.0], [0.0]
+    w_now = [None]
+    # length of path per LINE WIDTH, because a part is not printed at one width
+    per_w, iron_len = {}, [0.0]
     for l in open(path):
         if l.startswith("; CHANGE_LAYER"):
             cur = []
@@ -39,6 +41,11 @@ def parse(path):
             f = l.split(":", 1)[1].strip()
             f_now = f
             feats[f] = feats.get(f, 0) + 1
+        elif l.startswith("; LINE_WIDTH:"):
+            try:
+                w_now[0] = float(l.split(":", 1)[1])
+            except ValueError:
+                pass
         elif l.startswith("; WIPE_START"):
             wipe += 1
         elif l.startswith("; WIPE_END"):
@@ -67,13 +74,14 @@ def parse(path):
             if f_now == "Ironing":
                 iron_len[0] += d
             else:
-                path_len[0] += d
-    return layers, feats, wipe, e_total, path_len[0], iron_len[0]
+                k = w_now[0] or 0.6
+                per_w[k] = per_w.get(k, 0.0) + d
+    return layers, feats, wipe, e_total, per_w, iron_len[0]
 
 
 def main(gcode, stl, layer_h, width, zoff=-0.05, flow=0.98, filament=1.75,
          step=4, brim=4):
-    layers, feats, wipe, e_total, path_len, iron_len = parse(gcode)
+    layers, feats, wipe, e_total, per_w, iron_len = parse(gcode)
     m = trimesh.load(stl)
     centre_on_bed(m)
     moves = sum(len(l) for l in layers)
@@ -115,8 +123,14 @@ def main(gcode, stl, layer_h, width, zoff=-0.05, flow=0.98, filament=1.75,
     # ends, h*(w - h*(1-pi/4)), NOT w*h. Using w*h here would have this check
     # disagree with a correct file by 14%.
     area = np.pi * (filament / 2) ** 2
-    mm3 = layer_h * (width - layer_h * (1.0 - 0.25 * np.pi))
-    expect = (path_len * mm3 * flow + iron_len * mm3 * flow * 0.10) / area
+
+    def mm3_of(w):
+        return layer_h * (w - layer_h * (1.0 - 0.25 * np.pi))
+
+    expect = sum(L * mm3_of(w) for w, L in per_w.items()) * flow / area
+    expect += iron_len * mm3_of(width) * flow * 0.10 / area
+    widths = ", ".join(f"{w}mm x {L:.0f}mm" for w, L in sorted(per_w.items()))
+    print(f"  path by line width: {widths}")
     if iron_len:
         print(f"  (of which {iron_len:.0f} mm is ironing at 10% flow)")
     err = e_total / expect - 1 if expect else 0
