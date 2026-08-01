@@ -50,6 +50,8 @@ SCALE = 1000
 class Skeleton:
     """Medial axis of a polygon, annotated with thickness and bead count."""
 
+    he = None                     # half-edge arrays; see build()
+
     def __init__(self, verts, edges, dist, central, bead_count, sites):
         self.verts = verts            # (N,2) float, mm
         self.edges = edges            # list of (i, j)
@@ -143,19 +145,48 @@ def build(polygon, strategy=None, transitioning_angle=math.radians(50.0)):
 
     inside = np.array([polygon.contains(_pt(p)) for p in verts])
 
-    # keep the primary, finite edges whose both ends are inside the polygon:
-    # a Voronoi of a closed polygon also has the medial axis of its OUTSIDE.
-    edges = []
-    for e in pv.GetEdges():
-        if not e.is_primary or e.start < 0 or e.end < 0:
+    # HALF-EDGE structure, not a set of undirected edges.
+    #
+    # Arachne is written against a half-edge graph and leans on it constantly:
+    # `generateTransitionEnd` recurses through `edge.next` and
+    # `edge.twin->next`, and `generateTransitionMids` can safely SKIP downhill
+    # edges only because the uphill twin is guaranteed to exist. Storing each
+    # edge once broke that -- transcribing the skip literally discarded every
+    # edge whose stored direction ran downhill and silently found zero
+    # transitions. Patching each site with a swap works until the traversal
+    # itself is the algorithm, which is where the ends are. So: build the real
+    # thing.
+    #
+    # We do not have to construct it. boost::polygon already did -- `twin` is
+    # given directly, and a cell's `edges` are the ordered ring around it,
+    # which IS `next`. Orca reads the same relations off the same library.
+    raw = pv.GetEdges()
+    he_from = np.full(len(raw), -1, int)
+    he_to = np.full(len(raw), -1, int)
+    he_twin = np.full(len(raw), -1, int)
+    he_next = np.full(len(raw), -1, int)
+    for k, e in enumerate(raw):
+        he_from[k], he_to[k], he_twin[k] = e.start, e.end, e.twin
+    for cell in pv.GetCells():
+        ring = [k for k in cell.edges if 0 <= k < len(raw)]
+        for a, b in zip(ring, ring[1:] + ring[:1]):
+            he_next[a] = b
+
+    def usable(k):
+        i, j = he_from[k], he_to[k]
+        return (raw[k].is_primary and 0 <= i < len(verts) and
+                0 <= j < len(verts) and i != j and inside[i] and inside[j])
+
+    # `edges` keeps ONE direction per pair for the undirected views that want
+    # it (rendering, stats); the half-edge arrays above are the real structure.
+    edges, seen = [], set()
+    for k in range(len(raw)):
+        if not usable(k):
             continue
-        i, j = e.start, e.end
-        if i >= len(verts) or j >= len(verts) or i == j:
+        i, j = int(he_from[k]), int(he_to[k])
+        if (j, i) in seen:
             continue
-        if not (inside[i] and inside[j]):
-            continue
-        if (j, i) in edges or (i, j) in edges:
-            continue
+        seen.add((i, j))
         edges.append((i, j))
 
     # updateIsCentral, transcribed
@@ -175,7 +206,10 @@ def build(polygon, strategy=None, transitioning_angle=math.radians(50.0)):
         if central[k]:
             for n in (i, j):
                 bead[n] = strategy.optimal_bead_count(dist[n] * 2.0)
-    return Skeleton(verts, edges, dist, central, bead, segs)
+    sk = Skeleton(verts, edges, dist, central, bead, segs)
+    sk.he = dict(v_from=he_from, v_to=he_to, twin=he_twin, next=he_next,
+                 usable=np.array([usable(k) for k in range(len(raw))]))
+    return sk
 
 
 def _pt(p):
