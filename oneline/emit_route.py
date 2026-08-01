@@ -129,7 +129,13 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
     retract, hop = s["retract"], s["z_hop"]
 
     lo, hi = mesh.bounds[0], mesh.bounds[1]
-    nlayers = int(np.floor((hi[2] - lo[2]) / layer))
+    # CEIL, not floor. floor() drops the final partial layer, so a 5.00 mm
+    # part at 0.28 mm came out 17 layers = 4.76 mm -- 0.28 mm short, against
+    # OrcaSlicer's 18. Each layer samples its own MIDPOINT, so the last one
+    # samples at 4.90 mm, still inside the mesh, and prints. Caught by
+    # comparing our coupon against an Orca slice of the same STL for gate 2:
+    # 17 layers vs 18 is not a rounding opinion, it is a short part.
+    nlayers = int(np.ceil((hi[2] - lo[2]) / layer))
     g = [f"; oneline -- routed continuous toolpath, {nlayers} layers"]
     st = dict(layers=nlayers, runs=0, travels=0, retrace_mm=0.0,
               retrace_moves=0, filament_mm=0.0, extruded_mm=0.0)

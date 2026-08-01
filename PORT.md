@@ -631,6 +631,39 @@ coupon. Suspects for when it matters, in order: `anchor_ends` does a
 nearest-ring search per loose end over every ring in the layer (the maze has
 many), and `node_network`'s `unary_union` over a few thousand linestrings.
 
+## Gate 2 groundwork: what an Orca slice of the same STL revealed  (Jul 31)
+
+Ivy sliced `coupon.stl` in OrcaSlicer with matching settings (verified against
+its own config block: 0.28 layer, 0.6/0.45 widths, 3 walls, adaptive cubic 15%,
+4/3 shells, 2.4 mm brim). Comparing the two files before printing either found
+two things, and one of them is a defect.
+
+**1. Our part was a layer short.** `nlayers = floor(height / layer)` gives
+17 layers for a 5.00 mm part at 0.28 -- 4.76 mm, against Orca's 18. Fixed to
+`ceil`; each layer samples its own midpoint, so the final layer samples at
+4.90 mm, still inside the mesh, and prints. **This is exactly what the gate was
+for.** Every internal check we run compares our output against our own
+intentions, and a systematically short part passes all of them.
+
+**2. We use more filament, and now it is priced.** Measured by regenerating the
+coupon with anchoring off:
+
+| | filament | dead motion |
+|---|---|---|
+| anchoring on | 1657.6 mm | 48 mm / 72 moves |
+| anchoring off | 1579.9 mm | 1688 mm / 1729 moves |
+
+Anchoring costs **+4.9% filament** and buys **1,640 mm less dead motion and
+1,657 fewer flow stops**. That is the whole one-bead result with a price on it,
+and it is a purchase rather than drift -- without anchoring we are within
+**1.0%** of Orca's material on the same geometry.
+
+**Unexplained and flagged:** at the corrected 18 layers we use 1711.3 mm against
+Orca's 1564.0 mm, **+9.4%**. Anchoring accounts for about half. The remaining
+~4% is not yet explained -- likely the solid-skin spacing against their
+monotonic ordering -- and it must be explained before any speed claim, because
+a faster print that laid 9% more plastic has proved nothing.
+
 ## Phase 5 — integration
 
 - [ ] Route infill + supports + walls through one spanning-tree walk per layer
