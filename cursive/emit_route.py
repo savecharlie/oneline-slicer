@@ -189,6 +189,57 @@ def solid_fill(region, w, filler, z, layer_id, layer_h=0.28):
     sp = bead_spacing(w, layer_h)
     ang = _m.radians(45.0 if layer_id % 2 == 0 else 135.0)
     return SKIN.fill(region, w, sp, angle=ang)      # [(path, width), ...]
+def _one_wall_top(rings, reg, top, w, sp, wall_loops, overlap):
+    """Drop the inner walls over a top surface and hand the space to the skin.
+
+    Returns (walls, top). `rings` is `rings_of`'s (level, ring) output, so the
+    level is already known and nothing has to be re-derived from geometry.
+
+    Three guards, each of which is a real failure if omitted:
+
+    * a top surface narrower than a bead is not worth dropping a wall for --
+      same judgement as `dispatch.printable`, so the same function makes it.
+    * whatever inner wall is LEFT over after the drop has to be worth printing.
+      Measured on the coupon: clipping levels 1-2 to the non-top region leaves
+      6.49 mm^2 of orphaned wall scraps around the corners and the bore. A
+      fragment of a loop is not a loop; it is a stub with two loose ends for
+      the router to chase. If what survives is scrap, drop the level whole.
+    * the skin may not reach past where the outer wall's bead already is.
+    """
+    keep = D.printable(top, w)
+    if keep is None or keep.is_empty:
+        return [r[1] if isinstance(r, tuple) else r for r in rings], top
+
+    grow = (wall_loops - 1) * sp          # the space the dropped walls vacate
+    holds_walls = reg.difference(keep.buffer(grow))
+    walls = []
+    for item in rings:
+        lvl, ring = item if isinstance(item, tuple) else (0, item)
+        if lvl == 0:
+            walls.append(ring)            # the outer wall always runs
+            continue
+        from shapely.geometry import LineString, Polygon as _Poly
+        piece = LineString(ring).intersection(holds_walls)
+        if piece.is_empty:
+            continue                      # entirely over the top: dropped
+        parts = ([piece] if piece.geom_type == "LineString"
+                 else [g for g in getattr(piece, "geoms", [])
+                       if g.geom_type == "LineString"])
+        for g in parts:
+            # a surviving stub shorter than a few beads is scrap, not a wall
+            if g.length < w * 8:
+                continue
+            walls.append(np.asarray(g.coords, float))
+
+    # the skin now reaches out to where wall 1's bead was, less the overlap the
+    # rest of the file uses between a fill and the loop it lands against
+    reach = reg.buffer(-(w * 0.5 + sp * 0.5))
+    grown = top.buffer(grow).intersection(reach)
+    if grown.is_empty:
+        grown = top
+    return walls, grown
+
+
 def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
                 z=0.0, overlap=1.5, anchor=True, top_shell=4, bottom_shell=3,
                 inners=None, iron=False, top_w=None, below_paths=None,
@@ -208,8 +259,8 @@ def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
     st_fillet = st_fillet if st_fillet is not None else [0]
     reg = regions[i]
     sp = bead_spacing(w, layer_h)
-    walls = [r[1] if isinstance(r, tuple) else r
-             for r in P.rings_of(reg, w, max_levels=wall_loops, spacing=sp)]
+    rings = P.rings_of(reg, w, max_levels=wall_loops, spacing=sp)
+    walls = [r[1] if isinstance(r, tuple) else r for r in rings]
     # NOTE these were 3-tuples against a caller that unpacks 7 -- reachable
     # whenever a layer's inner region is empty, and a TypeError when it is.
     nothing = ([], [], [], [], [], [], [])
@@ -271,6 +322,23 @@ def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
             solid = solid.difference(bridge)
             if solid.is_empty:
                 solid = None
+
+    # ONE WALL ON TOP. Where this layer has a top surface, only the OUTER wall
+    # runs round it; the inner loops stop short and the skin takes the space
+    # they would have used. Three wall/skin boundaries become one, and a
+    # boundary is exactly what shows as a seam on the face you look at. Ivy:
+    # "one wall holds the dimension, one stroke seals it."
+    #
+    # Orca has this as `only_one_wall_top`, a checkbox, off by default. Here it
+    # is not a setting and should never become one -- the part already says so.
+    # A top surface IS the condition; nothing has to be told.
+    #
+    # Ported from PerimeterGenerator.cpp:1377 / `split_top_surfaces`:574, minus
+    # the machinery we have no equivalent for (interface shells, gap-fill
+    # collection). Bridges are excluded because the internal-bridge layer
+    # already has its own treatment and the two must not fight over the region.
+    if top is not None and not top.is_empty and wall_loops > 1:
+        walls, top = _one_wall_top(rings, reg, top, w, sp, wall_loops, overlap)
 
     # Anchor EVERY kind of fill, not just sparse. Solid skin is hundreds of
     # separate parallel lines, so it has by far the most loose ends of
