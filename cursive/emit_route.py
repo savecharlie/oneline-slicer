@@ -25,7 +25,7 @@ What is new here is the third kind of move. The router returns runs tagged
 On a maze layer that last case is 2 moves totalling 1.4 mm out of 4,912 mm.
 """
 import numpy as np
-from shapely.geometry import LineString
+from shapely.geometry import LineString, Point
 
 from . import path as P
 from . import route as R
@@ -73,20 +73,76 @@ def BRIDGE_WIDTH_OF(w):
     return 0.45 if w >= 0.45 else w
 
 
-def _in_order(strips):
-    """Sort skin strips across the fill direction, so they print in sequence.
+def _in_order(strips, region=None, w=0.42):
+    """Sort skin strips across the fill direction, then JOIN them into one.
 
-    Within a strip the serpentine already guarantees adjacency. Between strips
-    the router would otherwise choose, and on the coupon it chose almost at
-    random (rank correlation 0.131). Sorting is along whichever axis separates
-    the strips most -- the lines run along the other one.
+    Sorting alone gives a monotonic surface but not a cursive one: each strip
+    got its own travel, and the top surface was 52 of them -- the least
+    continuous thing in the whole pipeline, on the one face anyone looks at.
+
+    A serpentine already lays its lines in adjacency order, so monotonic and
+    continuous are not in tension WITHIN a strip. They only part company
+    BETWEEN strips, where a hole has split the surface. So join the strips: hop
+    directly if the hop stays inside the region, otherwise run along the
+    boundary from one to the next.
+
+    That second case is `connect_infill`, which Phase 1 deliberately skipped as
+    "a weaker version of our spanning tree". For infill that judgement holds.
+    For a monotonic skin it is exactly the right tool -- the order is fixed and
+    the only question is how to get from the end of one run to the start of the
+    next without lifting. Walking the wall is the answer, and the wall is
+    already there.
     """
     if len(strips) < 2:
         return list(strips)
     cent = np.array([np.asarray(sp, float).mean(axis=0) for sp in strips])
     axis = int(np.argmax(cent.max(axis=0) - cent.min(axis=0)))
-    return [sp for _, sp in sorted(zip(cent[:, axis], strips),
-                                   key=lambda t: t[0])]
+    ordered = [sp for _, sp in sorted(zip(cent[:, axis], strips),
+                                      key=lambda t: t[0])]
+    if region is None:
+        return ordered
+
+    out, cur = [], np.asarray(ordered[0], float)
+    for nxt in ordered[1:]:
+        nxt = np.asarray(nxt, float)
+        # enter the next strip at whichever end is closer -- keeps the
+        # serpentine's alternation running across the join
+        if (np.hypot(*(nxt[-1] - cur[-1])) < np.hypot(*(nxt[0] - cur[-1]))):
+            nxt = nxt[::-1]
+        link = _link(cur[-1], nxt[0], region, w)
+        if link is None:
+            out.append(cur)
+            cur = nxt
+        else:
+            cur = np.vstack([cur, link, nxt])
+    out.append(cur)
+    return out
+
+
+def _link(a, b, region, w):
+    """A path from a to b that stays on material, or None."""
+    from shapely.geometry import LineString, Point, Point
+
+    direct = LineString([a, b])
+    if direct.length <= w * 6 and region.covers(direct):
+        return np.asarray(direct.coords, float)[1:-1] or None \
+            if len(direct.coords) > 2 else np.zeros((0, 2))
+    # otherwise follow the region's edge between the two nearest points
+    try:
+        ring = (region.exterior if region.geom_type == "Polygon"
+                else max(region.geoms, key=lambda g: g.area).exterior)
+    except Exception:
+        return None
+    ta, tb = ring.project(Point(a)), ring.project(Point(b))
+    if abs(ta - tb) > ring.length * 0.5:
+        return None                       # more than half way round: just lift
+    n = max(int(abs(tb - ta) / 0.4) + 2, 2)
+    pts = [ring.interpolate(t).coords[0]
+           for t in np.linspace(ta, tb, n)]
+    arc = np.asarray(pts, float)
+    if not region.buffer(w * 0.5).covers(LineString(np.vstack([[a], arc, [b]]))):
+        return None
+    return arc
 
 
 def solid_fill(region, w, filler, z, layer_id):
@@ -218,14 +274,14 @@ def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
             bridges.extend(sf.fill(poly, density=1.0, z=z, layer_id=i,
                                    solid=True, angle=ang or 0.0,
                                    fixed_angle=True))
-        bridges = _in_order(bridges)
+        bridges = _in_order(bridges, region=bridge, w=bw)
 
     if top is not None and not top.is_empty:
         # the VISIBLE surface gets its own line width -- finer beads, shallower
         # ridges. Orca's profile asks for 0.42 here against 0.60 for the outer
         # wall, and using the wall width for the skin is what made ours coarse.
-        add(top, _in_order(solid_fill(top, top_w or w, filler, z, i)),
-            monotonic=True)
+        add(top, _in_order(solid_fill(top, top_w or w, filler, z, i),
+                       region=top, w=top_w or w), monotonic=True)
         if iron:
             # ironing follows the skin it is smoothing, so it goes last and in
             # the same order; tagged so the emitter can drop the flow
@@ -236,7 +292,7 @@ def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
                 if poly.is_empty or poly.area < w * w:
                     continue
                 strips += fi.fill(poly, z=z, layer_id=i)
-            iron_paths.extend(_in_order(strips))
+            iron_paths.extend(_in_order(strips, region=top, w=w))
     sparse = cls.get(D.SPARSE)
     if sparse is not None and not sparse.is_empty:
         add(sparse, filler.fill(sparse, density=density, z=z, layer_id=i))
@@ -353,15 +409,36 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
             return bool(_reg.covers(LineString([a, b])))
 
         prev_paths = list(paths) + list(atomic) + list(mono) + list(bridges)
+        n_wall = len(walls) + (brim if (brim and li == 0) else 0)
+        roles = (["wall"] * n_wall
+                 + ["infill"] * max(len(paths) - n_wall, 0))
         runs, _ = R.walk(paths, start=(lead[-1] if lead is not None
                                        and len(lead) >= 2 else pos),
                          legal=legal,
-                         turn=True, swerve_r=w / 2, atomic=atomic)
+                         turn=True, swerve_r=w / 2, atomic=atomic,
+                         roles=roles,
+                         atomic_roles=["solid"] * len(atomic))
         runs = R.stitch(runs)
         if not runs:
             continue
 
         feed = f_first if li == 0 else f_out
+        # The router nodes the whole layer into one network, which deliberately
+        # destroys provenance -- so which speed a run wants has to be recovered
+        # geometrically. A run inside the wall band is a wall; anything further
+        # in is infill, and infill runs 3.5x faster on this profile.
+        # ... and it has to be tested PER SEGMENT, not per run: the Euler walk
+        # merges wall and infill into single runs, so a run is not one thing.
+        # Classifying by a run's midpoint left 66% of the path at wall speed
+        # when walls are about a quarter of it.
+        band = None
+        if li > 0:
+            inner_edge = reg.buffer(-(wall_loops + 0.25) * w)
+            if not inner_edge.is_empty:
+                from shapely.prepared import prep
+                band = prep(reg.difference(inner_edge))
+        f_sparse = int((s.get("sparse_speed") or s["outer_speed"]) * 60)
+        f_solid = int((s.get("solid_speed") or s["outer_speed"]) * 60)
         if preamble:
             g.extend(render_preamble(preamble, li + 1, nlayers,
                                      z - lo[2], layer))
@@ -407,7 +484,9 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
                       f"G1 E{retract:.3f} F1800"])
         pos = np.asarray(first, float)
 
-        for pts, kind in runs:
+        for _it in runs:
+            pts, kind = _it[0], _it[1]
+            prole = _it[2] if len(_it) > 2 else None
             pts = np.asarray(pts, float)
             if len(pts) < 2:
                 continue
@@ -447,9 +526,11 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
                 st["filament_mm"] += e
                 st["extruded_mm"] += carry
                 carry = 0.0
+                use_f = (feed if prole in (None, "wall")
+                         else (f_solid if prole == "solid" else f_sparse))
                 g.append(f"G1 X{x:.3f} Y{y:.3f} E{e:.5f}"
-                         + (f" F{feed}" if feed != cur_f else ""))
-                cur_f = feed
+                         + (f" F{use_f}" if use_f != cur_f else ""))
+                cur_f = use_f
             pos = pts[-1]
             st["runs"] += 1
 
@@ -499,6 +580,7 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
 
         w_top = s.get("top_width") or w
         epm_top = _e_per_mm(w_top, layer, machine)
+        f_top = int((s.get("top_speed") or s["outer_speed"]) * 60)
         for strip in mono:
             strip = np.asarray(strip, float)
             if len(strip) < 2:
@@ -534,8 +616,8 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
                 st["extruded_mm"] += carry
                 carry = 0.0
                 g.append(f"G1 X{x:.3f} Y{y:.3f} E{e:.5f}"
-                         + (f" F{feed}" if feed != cur_f else ""))
-                cur_f = feed
+                         + (f" F{f_top}" if f_top != cur_f else ""))
+                cur_f = f_top
             pos = strip[-1]
             st["runs"] += 1
 

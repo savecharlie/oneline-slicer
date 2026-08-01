@@ -101,7 +101,7 @@ def node_network(paths):
             if g.geom_type == "LineString" and g.length > MIN_EDGE]
 
 
-def build(paths, atomic=()):
+def build(paths, atomic=(), roles=None, atomic_roles=None):
     """Noded network -> a MultiGraph whose edges carry their geometry.
 
     `atomic` paths are NOT noded and become ONE edge each, so the walk must
@@ -124,7 +124,37 @@ def build(paths, atomic=()):
     import networkx as nx
 
     G = nx.MultiGraph()
-    for arr in atomic:
+
+    # Feature identity has to survive the noding. `unary_union` splits geometry
+    # but never MOVES it, so every noded edge still lies on exactly one input
+    # path -- we just have to look up which. An STRtree makes that O(log n).
+    #
+    # Reconstructing the role afterwards from geometry does not work: the Euler
+    # walk merges wall and infill into single runs, so a run is not one thing,
+    # and classifying it by position left a third of the path at wall speed
+    # when walls are a quarter of it. That cost 14.8 minutes against Orca's
+    # 13.8 on a part where we lay 14% LESS path.
+    lookup = None
+    if roles:
+        from shapely.geometry import LineString as _LS
+        from shapely.strtree import STRtree
+        geoms, tags = [], []
+        for arr, role in zip(paths, roles):
+            a = np.asarray(arr, float)
+            if len(a) >= 2:
+                geoms.append(_LS(a))
+                tags.append(role)
+        if geoms:
+            tree = STRtree(geoms)
+
+            def lookup(pt):
+                try:
+                    i = tree.nearest(pt)
+                    return tags[int(i)]
+                except Exception:
+                    return None
+
+    for arr, role in zip(atomic, atomic_roles or [None] * len(atomic)):
         arr = np.asarray(arr, float)
         if len(arr) < 2:
             continue
@@ -136,11 +166,12 @@ def build(paths, atomic=()):
             # a closed atomic strip still needs two nodes to be enterable
             half = len(arr) // 2
             G.add_edge(a, _key(arr[half]), geom=arr[:half + 1],
-                       length=_length(arr[:half + 1]), kind="required")
+                       length=_length(arr[:half + 1]), kind="required",
+                       role=role)
             G.add_edge(_key(arr[half]), b, geom=arr[half:],
-                       length=_length(arr[half:]), kind="required")
+                       length=_length(arr[half:]), kind="required", role=role)
             continue
-        G.add_edge(a, b, geom=arr, length=L, kind="required")
+        G.add_edge(a, b, geom=arr, length=L, kind="required", role=role)
     for arr in node_network(paths):
         a, b = _key(arr[0]), _key(arr[-1])
         length = float(np.linalg.norm(np.diff(arr, axis=0), axis=1).sum())
@@ -155,11 +186,21 @@ def build(paths, atomic=()):
             # in on one connector, round the loop, out on another. Zero
             # retrace. This is the same move `chain` makes on nested contours.
             n = max(int(_length(arr) / ARC_MM), 2)
+            role0 = None
+            if lookup is not None:
+                from shapely.geometry import Point as _P
+                m = arr[len(arr) // 2]
+                role0 = lookup(_P(float(m[0]), float(m[1])))
             for piece in _split_closed(arr, n):
                 G.add_edge(_key(piece[0]), _key(piece[-1]), geom=piece,
-                           length=_length(piece), kind="required")
+                           length=_length(piece), kind="required", role=role0)
             continue
-        G.add_edge(a, b, geom=arr, length=length, kind="required")
+        role = None
+        if lookup is not None:
+            from shapely.geometry import Point as _P
+            m = arr[len(arr) // 2]
+            role = lookup(_P(float(m[0]), float(m[1])))
+        G.add_edge(a, b, geom=arr, length=length, kind="required", role=role)
     return G
 
 
@@ -301,17 +342,18 @@ def circuit(G, start=None):
         geom = d["geom"]
         if _key(geom[0]) != u:
             geom = geom[::-1]
-        out.append((geom, d["kind"]))
+        out.append((geom, d["kind"], d.get("role")))
     return out
 
 
 def walk(paths, start=None, legal=None, limit=float("inf"),
-         turn=True, swerve_r=0.0, atomic=()):
+         turn=True, swerve_r=0.0, atomic=(), roles=None,
+         atomic_roles=None):
     """The whole pipeline: node, connect, fix parity, walk.
 
     Returns (runs, stats) where runs is a list of (Nx2 points, kind).
     """
-    G = build(paths, atomic)
+    G = build(paths, atomic, roles, atomic_roles)
     if G.number_of_edges() == 0:
         return [], dict(edges=0)
 
@@ -358,11 +400,17 @@ def stitch(runs):
     changes force a break, because the emitter treats them differently.
     """
     out = []
-    for geom, kind in runs:
-        if out and out[-1][1] == kind and _key(out[-1][0][-1]) == _key(geom[0]):
-            out[-1] = (np.vstack([out[-1][0], geom[1:]]), kind)
+    for item in runs:
+        geom, kind = item[0], item[1]
+        role = item[2] if len(item) > 2 else None
+        # a role change breaks the run too: wall and infill want different
+        # speeds, and merging them across the boundary is what left a third of
+        # the path running at wall speed
+        if (out and out[-1][1] == kind and out[-1][2] == role
+                and _key(out[-1][0][-1]) == _key(geom[0])):
+            out[-1] = (np.vstack([out[-1][0], geom[1:]]), kind, role)
         else:
-            out.append((np.asarray(geom, float), kind))
+            out.append((np.asarray(geom, float), kind, role))
     return out
 
 
@@ -576,7 +624,7 @@ def _turn_circuit(G, start=None):
         geom = d["geom"]
         if _key(geom[0]) != v:
             geom = geom[::-1]
-        out.append((geom, d["kind"]))
+        out.append((geom, d["kind"], d.get("role")))
     return out
 
 
@@ -613,9 +661,11 @@ def swerve(runs, radius, junctions):
     """
     if radius <= 0 or not junctions:
         return runs
-    out = [(np.asarray(g, float), k) for g, k in runs]
+    out = [(np.asarray(it[0], float), it[1],
+            it[2] if len(it) > 2 else None) for it in runs]
     for i in range(len(out) - 1):
-        (g0, k0), (g1, k1) = out[i], out[i + 1]
+        g0, k0, r0 = out[i]
+        g1, k1, r1 = out[i + 1]
         if len(g0) < 2 or len(g1) < 2:
             continue
         node = _key(g0[-1])
@@ -633,8 +683,8 @@ def swerve(runs, radius, junctions):
         arc = np.array([[c[0] + radius * math.cos(t0 + d * t),
                          c[1] + radius * math.sin(t0 + d * t)]
                         for t in np.linspace(0, 1, n)])
-        out[i] = (np.vstack([a, arc]), k0)
-        out[i + 1] = (b, k1)
+        out[i] = (np.vstack([a, arc]), k0, r0)
+        out[i + 1] = (b, k1, r1)
     return out
 
 

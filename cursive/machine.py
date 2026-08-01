@@ -35,6 +35,8 @@ class Machine:
         return (f"<Machine layer={s['layer_height']} outer={s['outer_width']} "
                 f"inner={s['inner_width']} top={s.get('top_width')} "
                 f"solid={s.get('solid_width')} sparse={s.get('sparse_width')} "
+                f"speeds outer={s['outer_speed']} sparse={s.get('sparse_speed')} "
+                f"solid={s.get('solid_speed')} top={s.get('top_speed')} "
                 f"z_offset={s['z_offset']:+.3f} "
                 f"flow={s['flow']} filament={s['filament_diameter']}>")
 
@@ -134,6 +136,18 @@ def learn(path):
         "outer_speed": _cfg(text, "outer_wall_speed") or 40.0,
         "inner_speed": _cfg(text, "inner_wall_speed") or 60.0,
         "first_speed": _cfg(text, "initial_layer_speed") or 20.0,
+        # A part is not printed at one SPEED any more than at one width, and
+        # we made the same mistake twice. Everything went out at
+        # outer_wall_speed -- 40 mm/s where the profile asks 140 for infill --
+        # so 81.5% of the path ran 3.5x too slow and Cursive came out 17%
+        # SLOWER than Orca despite laying 14% less path. Found with a
+        # trapezoidal motion model, not by printing.
+        "sparse_speed": _cfg(text, "sparse_infill_speed") or 100.0,
+        "solid_speed": (_cfg(text, "internal_solid_infill_speed")
+                        or _cfg(text, "sparse_infill_speed") or 100.0),
+        "top_speed": (_cfg(text, "top_surface_speed")
+                      or _cfg(text, "internal_solid_infill_speed") or 80.0),
+        "bridge_speed": _cfg(text, "bridge_speed") or 25.0,
         "pause_gcode": _cfg(text, "machine_pause_gcode", str) or "M601",
         "z_offset": measured_z_offset(text, layer),
     }

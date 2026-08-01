@@ -92,10 +92,48 @@ def offset_for(cls, amount, kinds_solid, kind_sparse):
 # one defect was three, in a ratio of 11 : 2 : 1, and the biggest was the one
 # nobody had put a number on.
 
-ELEPHANT_FOOT = 0.79      # mm of diameter, bottom over top
+# ITERATION 2, Aug 1 2026. Printed with the constants below's predecessors and
+# measured again:
+#
+#              uncompensated   iteration 1   target
+#     bottom       30.65          30.29        30.00
+#     middle       29.79          30.06        30.00
+#     top          29.86          30.08        30.00
+#
+#     spread       0.86 mm  ->   0.23 mm      (73% of the variation gone)
+#     total error  1.00 mm  ->   0.43 mm
+#
+# The waist -- the thing this file was originally built for -- is now 0.02 mm
+# and is the smallest term by a wide margin. Everything came out slightly
+# oversize, which is the easy direction to correct.
+#
+# GAIN IS NOT 1.0, and that is worth knowing. What we applied against what
+# actually moved:
+#
+#     bottom  applied -0.649 mm dia, moved -0.360   gain 0.55
+#     middle  applied +0.211 mm dia, moved +0.270   gain 1.28
+#     top     applied +0.141 mm dia, moved +0.220   gain 1.56
+#
+# The bottom's 0.55 has a physical reading: shrinking the first layer removes
+# material as well as area, so the squash-out shrinks along with it -- the
+# correction partly cancels itself. The >1 gains are probably noise; calipers
+# are +/-0.03 mm and the moves were 0.14-0.21.
+#
+# So these are corrected by RESIDUAL (assume unity gain), not by the measured
+# gain. Conservative on purpose: if the bottom's 0.55 is real, ELEPHANT wants
+# ~1.17 rather than 1.00 and a third iteration will say so. Over-shrinking a
+# first layer costs bed adhesion, which is a worse failure than 0.2 mm.
+ELEPHANT_FOOT = 1.00      # mm of diameter, bottom over top   (was 0.79)
 ELEPHANT_LAYERS = 3       # taper it out over this many layers
-SHRINKAGE = 0.0047        # fraction, top vs nominal
-WAIST = 0.07              # mm of diameter, middle vs top
+SHRINKAGE = 0.0020        # fraction, top vs nominal           (was 0.0047)
+WAIST = 0.09              # mm of diameter, middle vs top      (was 0.07)
+#
+# NOTE on that one: the measured middle-vs-top gap after iteration 1 is 0.02 mm,
+# and I first wrote 0.02 here. Wrong -- iteration 1 had ALREADY applied 0.07, so
+# the residual ADDS to what is in place rather than replacing it: 0.07 + 0.02 =
+# 0.09. Caught by predicting the next print's dimensions from the new constants
+# and seeing the middle come out where the top was. Residuals compose; measured
+# gaps do not.
 
 
 def layer_offset(layer_index, cls, kinds_solid, kind_sparse,
