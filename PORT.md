@@ -574,6 +574,30 @@ ends on the layer. Anchoring only the sparse infill took the coupon from 72
 zero-flow moves to **1,435**, and 58 mm of dead motion to **937 mm**. Anchoring
 all of it puts it back: **72 moves, 48 mm of 24,216 mm -- 0.2%.**
 
+## Known issue: routing cost on solid-heavy parts  (Jul 31)
+
+The coupon routes in seconds. **The maze disc does not.** A full re-run with
+solid skins was killed at 43 minutes without finishing, and a 10-layer sample
+timed out at 2 minutes -- so some layers cost tens of seconds each, against a
+cProfile of one representative layer that said 2.44 s. That is a 14x gap
+between the profile and reality, which means the profiled layer was not
+representative, not that the profile was wrong.
+
+Why the disc is the hard case, and it is not a bug: **a maze is nearly solid
+by area**. Every corridor ceiling is a top surface and every floor a bottom, so
+`classify` marks large solid regions on almost every layer, not just at the top
+and bottom of the part. A mid-height layer carries **951 fill paths and 951
+anchor arcs**; the coupon carries a handful.
+
+What is NOT the cause, measured: parity. Odd-node counts came back 0, 2 and 0
+on the three layers checked, so anchoring is doing its job perfectly and the
+expensive minimum-weight matching never fires. Graph build is 0.4 s.
+
+Not chased further tonight -- it blocks nothing, since the gate is printing the
+coupon. Suspects for when it matters, in order: `anchor_ends` does a
+nearest-ring search per loose end over every ring in the layer (the maze has
+many), and `node_network`'s `unary_union` over a few thousand linestrings.
+
 ## Phase 5 — integration
 
 - [ ] Route infill + supports + walls through one spanning-tree walk per layer
