@@ -58,3 +58,9 @@ oneline/fill/solid.py
     original (the simple parallel-line case), but keeps two behaviours from
     src/libslic3r/Fill/FillBase.cpp: _adjust_solid_spacing and the per-layer
     0/90 alternation. NOT a port of FillRectilinear.cpp.
+
+oneline/arachne/skeleton.py
+    <- src/libslic3r/Arachne/SkeletalTrapezoidation.cpp
+       (constructFromPolygons, updateIsCentral, updateBeadCount)
+    Uses pyvoronoi, which wraps boost::polygon's Voronoi -- the same library
+    OrcaSlicer calls, so the diagram is theirs and not an approximation of it.

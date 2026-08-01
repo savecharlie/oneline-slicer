@@ -40,8 +40,15 @@ claim is made:**
 
 - [x] Relicense to AGPL-3.0, write NOTICE
 - [x] `oneline/beading.py` ← `Arachne/BeadingStrategy/DistributedBeadingStrategy.cpp`
-      + threshold formulas from `WallToolPaths.cpp`. Verified: zero void at
-      every thickness tested.
+      + the two threshold formulas from `WallToolPaths.cpp`.
+      **CORRECTION, Jul 31.** This line said "verified: zero void at every
+      thickness tested" and it was false in both halves: the file had never
+      been committed -- no commit in this repository ever added it -- and no
+      such test had ever run. It was found when `arachne/skeleton.py` went to
+      import it. Written and tested for real on Jul 31: 5,990 thicknesses from
+      0.01 to 6.00 mm, **worst void exactly 0.000 mm**, widths + left_over ==
+      thickness everywhere, toolpath locations monotonic and in range. The
+      claim is now true instead of asserted. A document is not a deliverable.
 - [x] `oneline/fill/gyroid.py` ← `Fill/FillGyroid.cpp` (376). Verified:
       15/25/40% density → 13/22/34% coverage, orientation rotates with height.
 
@@ -215,6 +222,34 @@ from optional to load-bearing.** Good trade — 3,981 lines dropped in exchange
 for a dependency that was on the list anyway.
 
 ## Phase 3 — Arachne placement  (~4,083 lines, decisions already done)
+
+**Stage A DONE (Jul 31): `oneline/arachne/skeleton.py`.** Polygon -> Voronoi ->
+medial axis with distance-to-boundary, centrality, and bead count per node.
+
+`pyvoronoi` wraps **boost::polygon**'s Voronoi, which is the library Orca
+itself calls -- so this is their diagram, not an approximation of it. That
+matters, because the two previous attempts at this phase both tried to replace
+the Voronoi with a raster distance field and both made voids six times worse
+(2.2% -> 14.7%). A distance transform gives distance-to-boundary at pixel
+resolution; what it cannot give is the skeleton GRAPH -- which ridge connects
+to which, where thickness is locally maximal, where a bead count must change.
+
+Verified against shapes whose medial axis is known analytically:
+
+* 40 x 10 rectangle -> one central edge, y in [5.000, 5.000],
+  x in [5.000, 35.000] -- exactly mid-height, exactly W-H long, starting at
+  H/2 -- with distance_to_boundary 5.000 along all of it.
+* tapered wedge, 0.4 mm to 3.0 mm over 60 mm -> bead count climbs 1 -> 6 with
+  the thickness, which is the whole reason Arachne exists.
+
+`updateIsCentral` transcribed: an edge is central when `dR < dD * sin(angle/2)`,
+i.e. the ridge runs ALONG the shape rather than diving into a corner. The
+Voronoi of any polygon has a spur into every convex corner and those spurs are
+not wall -- an obtuse corner fails the test, which is the intent.
+
+Remaining for Phase 3: transitions (`generateTransitionMids` /
+`filterTransitionMids` / `generateTransitionEnds` / `applyTransitions`), then
+`generateToolpaths`.
 
 **Load-bearing now, not optional** — see the scope cut above: solid surfaces
 are filled concentrically by our own walk, and concentric fill is exactly what
