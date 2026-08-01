@@ -33,7 +33,9 @@ class Machine:
     def __repr__(self):
         s = self.s
         return (f"<Machine layer={s['layer_height']} outer={s['outer_width']} "
-                f"inner={s['inner_width']} z_offset={s['z_offset']:+.3f} "
+                f"inner={s['inner_width']} top={s.get('top_width')} "
+                f"solid={s.get('solid_width')} sparse={s.get('sparse_width')} "
+                f"z_offset={s['z_offset']:+.3f} "
                 f"flow={s['flow']} filament={s['filament_diameter']}>")
 
 
@@ -103,12 +105,27 @@ def learn(path):
     outer = (_cfg(text, "outer_wall_line_width")
              or _cfg(text, "external_perimeter_extrusion_width")
              or _cfg(text, "line_width") or 0.45)
+    # A part is not printed at one line width. Orca has a width PER FEATURE,
+    # and using the outer-wall width for everything is what made our top
+    # surfaces coarse: 0.60 mm beads where the profile asks for 0.42, so ridges
+    # 43% deeper than they need to be. Found by diffing our top layer against
+    # an Orca slice of the same STL -- ours extruded 65% more filament per mm
+    # of path over half the path length, which is exactly one fat bead where
+    # there should have been two fine ones.
+    top = (_cfg(text, "top_surface_line_width")
+           or _cfg(text, "internal_solid_infill_line_width"))
+    solid = (_cfg(text, "internal_solid_infill_line_width")
+             or _cfg(text, "top_surface_line_width"))
+    sparse = _cfg(text, "sparse_infill_line_width")
     inner = (_cfg(text, "inner_wall_line_width")
              or _cfg(text, "perimeter_extrusion_width") or outer)
     settings = {
         "layer_height": layer,
         "outer_width": outer,
         "inner_width": inner,
+        "top_width": top or inner or outer,
+        "solid_width": solid or inner or outer,
+        "sparse_width": sparse or inner or outer,
         "filament_diameter": _cfg(text, "filament_diameter") or 1.75,
         "flow": _cfg(text, "filament_flow_ratio") or 1.0,
         "retract": _cfg(text, "retraction_length") or 0.8,

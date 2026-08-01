@@ -29,8 +29,24 @@ MAX_CONNECT = 3.0        # past this it is not a hand-off, it is a travel
 
 
 def _e_per_mm(width, layer, machine):
+    """Filament consumed per mm of path.
+
+    The cross-section of an extruded bead is NOT width x height. It is a
+    rectangle with a semicircular cap at each side, because the plastic is
+    squashed round rather than square. `Flow::mm3_per_mm`:
+
+        mm3_per_mm = h * (w - h * (1 - pi/4))
+
+    We used w * h, which over-extrudes by h*(1-pi/4)/w -- **14% at 0.42 x 0.28,
+    on every line of every part printed so far, including the disc.** Found by
+    working backwards from an Orca slice of the same coupon: their top surface
+    came out to an effective 0.362 mm width where their profile says 0.42, and
+    0.362/0.42 = 0.86 is exactly this correction. Ivy said a normal slice would
+    look fine and it was worth finding out why; this is why.
+    """
     area = np.pi * (machine.s["filament_diameter"] / 2) ** 2
-    return width * layer * machine.s["flow"] / area
+    mm3 = layer * (width - layer * (1.0 - 0.25 * np.pi))
+    return max(mm3, 1e-9) * machine.s["flow"] / area
 
 
 def _legal(a, b, region, limit):

@@ -111,9 +111,12 @@ def main(gcode, stl, layer_h, width, zoff=-0.05, flow=0.98, filament=1.75,
     if bad:
         ok = False
 
+    # Same bead cross-section the emitter uses: a rectangle with semicircular
+    # ends, h*(w - h*(1-pi/4)), NOT w*h. Using w*h here would have this check
+    # disagree with a correct file by 14%.
     area = np.pi * (filament / 2) ** 2
-    expect = (path_len * width * layer_h * flow
-              + iron_len * width * layer_h * flow * 0.10) / area
+    mm3 = layer_h * (width - layer_h * (1.0 - 0.25 * np.pi))
+    expect = (path_len * mm3 * flow + iron_len * mm3 * flow * 0.10) / area
     if iron_len:
         print(f"  (of which {iron_len:.0f} mm is ironing at 10% flow)")
     err = e_total / expect - 1 if expect else 0

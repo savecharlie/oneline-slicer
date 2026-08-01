@@ -38,8 +38,24 @@ MAX_CONNECT = 3.0
 
 
 def _e_per_mm(width, layer, machine):
+    """Filament consumed per mm of path.
+
+    The cross-section of an extruded bead is NOT width x height. It is a
+    rectangle with a semicircular cap at each side, because the plastic is
+    squashed round rather than square. `Flow::mm3_per_mm`:
+
+        mm3_per_mm = h * (w - h * (1 - pi/4))
+
+    We used w * h, which over-extrudes by h*(1-pi/4)/w -- **14% at 0.42 x 0.28,
+    on every line of every part printed so far, including the disc.** Found by
+    working backwards from an Orca slice of the same coupon: their top surface
+    came out to an effective 0.362 mm width where their profile says 0.42, and
+    0.362/0.42 = 0.86 is exactly this correction. Ivy said a normal slice would
+    look fine and it was worth finding out why; this is why.
+    """
     area = np.pi * (machine.s["filament_diameter"] / 2) ** 2
-    return width * layer * machine.s["flow"] / area
+    mm3 = layer * (width - layer * (1.0 - 0.25 * np.pi))
+    return max(mm3, 1e-9) * machine.s["flow"] / area
 
 
 def _in_order(strips):
@@ -76,7 +92,7 @@ def solid_fill(region, w, filler, z, layer_id):
 
 def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
                 z=0.0, overlap=1.5, anchor=True, top_shell=4, bottom_shell=3,
-                inners=None, iron=False):
+                inners=None, iron=False, top_w=None):
     """Everything this layer must print, as polylines ready for the router.
 
     `overlap` is in line widths and it is not a free parameter -- it was swept.
@@ -135,7 +151,11 @@ def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
     if solid is not None and not solid.is_empty:
         add(solid, solid_fill(solid, w, filler, z, i), keep_order=True)
     if top is not None and not top.is_empty:
-        add(top, _in_order(solid_fill(top, w, filler, z, i)), monotonic=True)
+        # the VISIBLE surface gets its own line width -- finer beads, shallower
+        # ridges. Orca's profile asks for 0.42 here against 0.60 for the outer
+        # wall, and using the wall width for the skin is what made ours coarse.
+        add(top, _in_order(solid_fill(top, top_w or w, filler, z, i)),
+            monotonic=True)
         if iron:
             # ironing follows the skin it is smoothing, so it goes last and in
             # the same order; tagged so the emitter can drop the flow
@@ -196,7 +216,7 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
 
         walls, fill, anchors, atomic, mono, iron_paths = layer_paths(
             regions, li, w, wall_loops, filler, density, z, overlap, anchor,
-            top_shell, bottom_shell, inners, iron)
+            top_shell, bottom_shell, inners, iron, s.get('top_width'))
         paths = list(walls) + list(fill) + list(anchors)
         if brim and li == 0:
             # brim_rings returns (level, ring) tuples, like rings_of
@@ -302,6 +322,8 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
         # it can be extruded like any other connector. Where it cannot, we
         # travel -- and on the one layer anyone actually looks at, that is the
         # right way round.
+        w_top = s.get("top_width") or w
+        epm_top = _e_per_mm(w_top, layer, machine)
         for strip in mono:
             strip = np.asarray(strip, float)
             if len(strip) < 2:
@@ -315,8 +337,8 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
                     if d > 1e-6:
                         g.append(f"; FEATURE: Top surface")
                         g.append(f"G1 X{strip[0][0]:.3f} Y{strip[0][1]:.3f} "
-                                 f"E{d * epm:.5f} F{feed}")
-                        st["filament_mm"] += d * epm
+                                 f"E{d * epm_top:.5f} F{feed}")
+                        st["filament_mm"] += d * epm_top
             if not ok:
                 st["travels"] += 1
                 g.extend([f"G1 E-{retract:.3f} F1800",
@@ -325,14 +347,14 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
                           f"G1 Z{z + zoff:.3f}",
                           f"G1 E{retract:.3f} F1800"])
             g.append("; FEATURE: Top surface")
-            g.append(f"; LINE_WIDTH: {w}")
+            g.append(f"; LINE_WIDTH: {w_top}")
             seg = np.linalg.norm(np.diff(strip, axis=0), axis=1)
             carry, cur_f = 0.0, None
             for (x, y), dd in zip(strip[1:], seg):
                 carry += dd
                 if carry < 0.02:
                     continue
-                e = carry * epm
+                e = carry * epm_top
                 st["filament_mm"] += e
                 st["extruded_mm"] += carry
                 carry = 0.0
