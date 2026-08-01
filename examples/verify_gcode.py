@@ -29,12 +29,15 @@ def parse(path):
     layers, cur = [], None
     x = y = z = None
     feats, wipe, e_total = {}, 0, 0.0
+    f_now = None
+    path_len, iron_len = [0.0], [0.0]
     for l in open(path):
         if l.startswith("; CHANGE_LAYER"):
             cur = []
             layers.append(cur)
         elif l.startswith("; FEATURE:"):
             f = l.split(":", 1)[1].strip()
+            f_now = f
             feats[f] = feats.get(f, 0) + 1
         elif l.startswith("; WIPE_START"):
             wipe += 1
@@ -55,13 +58,22 @@ def parse(path):
         if me and float(me.group(1)) > 0 and (mx or my) and px is not None:
             e_total += float(me.group(1))
             if cur is not None:
-                cur.append(((px, py), (x, y), z))
-    return layers, feats, wipe, e_total
+                cur.append(((px, py), (x, y), z, feats and False))
+            # Ironing runs at a tenth of the flow over a tenth of the spacing,
+            # so counting its moves at full width and layer height overstates
+            # the expected filament by a mile -- it reported -25.66% on a file
+            # that was correct. Track its path length separately.
+            d = float(np.hypot(x - px, y - py))
+            if f_now == "Ironing":
+                iron_len[0] += d
+            else:
+                path_len[0] += d
+    return layers, feats, wipe, e_total, path_len[0], iron_len[0]
 
 
 def main(gcode, stl, layer_h, width, zoff=-0.05, flow=0.98, filament=1.75,
          step=4, brim=4):
-    layers, feats, wipe, e_total = parse(gcode)
+    layers, feats, wipe, e_total, path_len, iron_len = parse(gcode)
     m = trimesh.load(stl)
     centre_on_bed(m)
     moves = sum(len(l) for l in layers)
@@ -88,7 +100,7 @@ def main(gcode, stl, layer_h, width, zoff=-0.05, flow=0.98, filament=1.75,
         # allowance has to include it -- otherwise the check reports the
         # brim as extrusion in mid-air and fails a perfectly good file
         grown = reg.buffer(width + (brim * width if i == 0 else 0.0))
-        for a, b, _ in segs:
+        for a, b, _, _i in segs:
             checked += 1
             ln = LineString([a, b])
             if not grown.covers(ln):
@@ -99,12 +111,11 @@ def main(gcode, stl, layer_h, width, zoff=-0.05, flow=0.98, filament=1.75,
     if bad:
         ok = False
 
-    path_len = 0.0
-    for segs in layers:
-        for a, b, _ in segs:
-            path_len += float(np.hypot(b[0] - a[0], b[1] - a[1]))
     area = np.pi * (filament / 2) ** 2
-    expect = path_len * width * layer_h * flow / area
+    expect = (path_len * width * layer_h * flow
+              + iron_len * width * layer_h * flow * 0.10) / area
+    if iron_len:
+        print(f"  (of which {iron_len:.0f} mm is ironing at 10% flow)")
     err = e_total / expect - 1 if expect else 0
     print(f"filament: emitted {e_total:.0f} mm, expected {expect:.0f} mm"
           f"  ({err:+.2%})")
