@@ -848,6 +848,47 @@ generated, so the bridge lines are aimed at where the plastic really is.
 **Ivy found this from the printed part, not from any measurement.** She had the
 coupon in her hand.
 
+## The skirt is the start of the bead  (Ivy, Jul 31)
+
+Brims off -- they work and nothing here needs one. In their place, Ivy's idea,
+which is better than a brim at the job a skirt is actually for:
+
+A normal skirt is a detached ring. You print it, **retract**, travel to the
+part, and start again -- so the feature whose entire purpose is to get the flow
+stable ends with the one event that destabilises flow. Absurd once you see it.
+
+`path.skirt_lead_in` walks the outer loop, steps in to the inner loop, walks
+that, and runs a single line-wide lead-in straight into the part's wall. One
+unbroken bead from the first millimetre of the print onward, nozzle primed and
+pressure steady before it touches anything that matters. It detaches because
+the lead-in touches the part at exactly one point -- a fingernail underneath
+and it snaps there, leaving a nub instead of a torn edge.
+
+On the coupon: 327.8 mm of priming path, zero retractions before the first wall.
+
+## The coupon is now a cable clip
+
+*"we should make the coupon be something useful somehow"* -- fair, we had
+printed four slabs and piled them up.
+
+`examples/cable_clip.py`. A screw-down clip that holds a cord against a wall,
+and exercises the whole pipeline at once:
+
+* base plate -- walls, sparse infill, top skin
+* two countersunk M4 holes -- INTERNAL bridges over each cone, and holes that
+  split a layer into separate pieces
+* an arch over a 14 mm cable channel -- an **EXTERNAL bridge in plain sight**
+* no supports needed, so it stays printable until Phase 4 lands
+
+The arch is the point. Internal bridges are buried and can only be measured;
+that one you can judge with your eyes. If the angle detection and the 110%
+bridge flow work, its underside is flat. If not, it droops visibly.
+
+46 x 26 x 16 mm, watertight, 6.11 cm3, 58 layers, ~6 g. PASSES: filament
+-0.01%, nothing outside the region. Travels are up (413 against the slab's 170)
+and honestly so -- through the channel the layer really is two separate legs,
+and two islands cost two travels. That is geometry, not routing.
+
 ## Phase 5 — integration
 
 - [ ] Route infill + supports + walls through one spanning-tree walk per layer

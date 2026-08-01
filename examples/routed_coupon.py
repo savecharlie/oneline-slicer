@@ -9,6 +9,11 @@ really is continuous where infill meets perimeter.
 The bore is there on purpose. A hole makes the layer genuinely two pieces, and
 a bridge between two pieces must be crossed twice -- so the bore is where the
 only zero-flow moves in the whole coupon should appear, and nowhere else.
+
+No brim: they work and this part does not need one. Instead a two-loop SKIRT
+that runs straight into the part through a single line-wide lead-in -- so the
+nozzle is primed and the flow steady before the first wall, with no retraction
+in between, and the skirt plucks off at the one point it touches.
 """
 import sys
 import numpy as np
@@ -36,7 +41,8 @@ def main():
     centre_on_bed(m)
     print(M)
     f = FillAdaptive.for_mesh(m, M.s["outer_width"], 0.15)
-    gc, st = emit_route.emit(m, M, filler=f, density=0.15, wall_loops=3, brim=4)
+    gc, st = emit_route.emit(m, M, filler=f, density=0.15, wall_loops=3,
+                             brim=0, skirt=2)
     open(OUT, "w").write(gc)
     for k, v in st.items():
         print(f"  {k:15s} {v if not isinstance(v, float) else round(v, 1)}")

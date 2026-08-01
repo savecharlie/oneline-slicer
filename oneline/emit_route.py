@@ -241,7 +241,7 @@ def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
 
 
 def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
-         wall_loops=3, brim=0, pause_layers=(), overlap=1.5, anchor=True,
+         wall_loops=3, brim=0, skirt=2, skirt_gap=2.0, pause_layers=(), overlap=1.5, anchor=True,
          top_shell=4, bottom_shell=3, iron=False):
     s = machine.s
     layer = s["layer_height"]
@@ -291,6 +291,11 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
             # brim_rings returns (level, ring) tuples, like rings_of
             paths = [b[1] if isinstance(b, tuple) else b
                      for b in P.brim_rings(reg, w, brim)] + paths
+        lead = None
+        if skirt and li == 0:
+            # the skirt IS the start of the bead: it primes the nozzle and then
+            # runs into the part, so nothing is retracted before the first wall
+            lead = P.skirt_lead_in(reg, w, loops=skirt, gap=skirt_gap)
         if not paths:
             continue
 
@@ -307,7 +312,9 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
             return bool(_reg.covers(LineString([a, b])))
 
         prev_paths = list(paths) + list(atomic) + list(mono) + list(bridges)
-        runs, _ = R.walk(paths, start=pos, legal=legal,
+        runs, _ = R.walk(paths, start=(lead[-1] if lead is not None
+                                       and len(lead) >= 2 else pos),
+                         legal=legal,
                          turn=True, swerve_r=w / 2, atomic=atomic)
         runs = R.stitch(runs)
         if not runs:
@@ -323,6 +330,31 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
         if (li + 1) in pause_layers:
             g.extend([f"; PAUSE -- layer {li + 1}", s["pause_gcode"]])
         g.append(f"G1 Z{z + zoff:.3f}")
+
+        # --- the skirt, and the bead starts here ---------------------------
+        if lead is not None and len(lead) >= 2:
+            st["travels"] += 1
+            g.extend([f"G1 E-{retract:.3f} F1800",
+                      f"G1 Z{z + zoff + hop:.3f}",
+                      f"G1 X{lead[0][0]:.3f} Y{lead[0][1]:.3f} F{f_travel}",
+                      f"G1 Z{z + zoff:.3f}",
+                      f"G1 E{retract:.3f} F1800"])
+            g.append("; FEATURE: Skirt")
+            g.append(f"; LINE_WIDTH: {w}")
+            seg = np.linalg.norm(np.diff(lead, axis=0), axis=1)
+            carry, cur_f = 0.0, None
+            for (x, y), dd in zip(lead[1:], seg):
+                carry += dd
+                if carry < 0.02:
+                    continue
+                e = carry * epm
+                st["filament_mm"] += e
+                st["skirt_mm"] = st.get("skirt_mm", 0.0) + carry
+                carry = 0.0
+                g.append(f"G1 X{x:.3f} Y{y:.3f} E{e:.5f}"
+                         + (f" F{feed}" if feed != cur_f else ""))
+                cur_f = feed
+            pos = lead[-1]
 
         first = runs[0][0][0]
         if pos is None or float(np.hypot(*(np.asarray(first) - pos))) > MAX_CONNECT:

@@ -65,7 +65,9 @@ def parse(path):
         if me and float(me.group(1)) > 0 and (mx or my) and px is not None:
             e_total += float(me.group(1))
             if cur is not None:
-                cur.append(((px, py), (x, y), z, feats and False))
+                # a Skirt is OUTSIDE the part by definition, like a brim; it must
+                # not be counted as extrusion over air
+                cur.append(((px, py), (x, y), z, f_now == "Skirt"))
             # Ironing runs at a tenth of the flow over a tenth of the spacing,
             # so counting its moves at full width and layer height overstates
             # the expected filament by a mile -- it reported -25.66% on a file
@@ -113,7 +115,9 @@ def main(gcode, stl, layer_h, width, zoff=-0.05, flow=0.98, filament=1.75,
         # allowance has to include it -- otherwise the check reports the
         # brim as extrusion in mid-air and fails a perfectly good file
         grown = reg.buffer(width + (brim * width if i == 0 else 0.0))
-        for a, b, _, _i in segs:
+        for a, b, _, is_skirt in segs:
+            if is_skirt:
+                continue
             checked += 1
             ln = LineString([a, b])
             if not grown.covers(ln):

@@ -302,3 +302,63 @@ def verify(paths, region, w):
             if not region.covers(s):
                 outside += s.length - s.intersection(region).length
     return worst, nlong, outside
+
+
+def skirt_lead_in(region, w, loops=2, gap=2.0, lead=None):
+    """A skirt that is the BEGINNING of the part's bead, not a separate loop.
+
+    Ivy's design. A normal skirt is a detached ring: you print it, retract,
+    travel to the part, and start again -- so the thing whose job is to get the
+    flow stable ends with a retraction, which is the one event that
+    destabilises flow. Absurd once you see it.
+
+    This walks the outer skirt loop, steps in to the inner loop, walks that,
+    and then runs a single straight lead-in into the part wall. One unbroken
+    bead from the first millimetre of the print to the last. The nozzle is
+    primed and the pressure is steady by the time it reaches anything that
+    matters.
+
+    It detaches because the lead-in is exactly ONE line wide and touches the
+    part at one point: a fingernail under the skirt and it snaps off there,
+    leaving a single nub instead of a torn edge.
+
+    Returns one polyline, ending ON the part's outer wall so the walk can
+    continue straight into it.
+    """
+    import numpy as np
+    from shapely.geometry import LineString, Point
+
+    if region is None or region.is_empty:
+        return None
+    lead = w if lead is None else lead
+
+    rings = []
+    for k in range(loops):
+        r = region.buffer(gap + (loops - 1 - k) * w)
+        if r.is_empty:
+            continue
+        poly = (max(r.geoms, key=lambda g: g.area)
+                if r.geom_type == "MultiPolygon" else r)
+        rings.append(np.asarray(poly.exterior.coords, float))
+    if not rings:
+        return None
+
+    # where the part's own wall starts -- the lead-in must land on it
+    inner = region.buffer(-w / 2.0)
+    if inner.is_empty:
+        return None
+    tgt_poly = (max(inner.geoms, key=lambda g: g.area)
+                if inner.geom_type == "MultiPolygon" else inner)
+    target = np.asarray(tgt_poly.exterior.coords, float)
+
+    out = rings[0]
+    for nxt in rings[1:]:
+        # step inward at the closest pair, so the two loops join without a jump
+        d = np.hypot(*(nxt[:, None, :] - out[None, -1, :]).T)
+        j = int(np.argmin(d))
+        out = np.vstack([out, np.roll(nxt[:-1], -j, axis=0), nxt[j:j + 1]])
+
+    # single lead-in, at the point of the last ring nearest the part
+    d = np.hypot(*(target[:, None, :] - out[None, -1, :]).T)
+    j = int(np.argmin(d))
+    return np.vstack([out, target[j:j + 1]])
