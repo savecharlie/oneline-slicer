@@ -42,6 +42,22 @@ def _e_per_mm(width, layer, machine):
     return width * layer * machine.s["flow"] / area
 
 
+def _in_order(strips):
+    """Sort skin strips across the fill direction, so they print in sequence.
+
+    Within a strip the serpentine already guarantees adjacency. Between strips
+    the router would otherwise choose, and on the coupon it chose almost at
+    random (rank correlation 0.131). Sorting is along whichever axis separates
+    the strips most -- the lines run along the other one.
+    """
+    if len(strips) < 2:
+        return list(strips)
+    cent = np.array([np.asarray(sp, float).mean(axis=0) for sp in strips])
+    axis = int(np.argmax(cent.max(axis=0) - cent.min(axis=0)))
+    return [sp for _, sp in sorted(zip(cent[:, axis], strips),
+                                   key=lambda t: t[0])]
+
+
 def solid_fill(region, w, filler, z, layer_id):
     """Fill a solid surface with the SAME pattern, driven to full density.
 
@@ -84,8 +100,14 @@ def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
         return walls, [], []
 
     cls = D.classify(inners, i, top_shell=top_shell, bottom_shell=bottom_shell)
+    # The TOP surface is handled apart from everything else. It is the only
+    # face anyone looks at, and its smoothness is entirely a question of the
+    # order its lines are laid in -- an order the router is otherwise free to
+    # destroy. Bottom and internal-solid go through the router as normal:
+    # nobody sees them and continuity is worth more there.
+    top = cls.get(D.TOP)
     solid = None
-    for kind in (D.TOP, D.BOTTOM, D.SOLID):
+    for kind in (D.BOTTOM, D.SOLID):
         g = cls.get(kind)
         if g is not None and not g.is_empty:
             solid = g if solid is None else solid.union(g)
@@ -95,10 +117,13 @@ def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
     # anything on the layer -- leaving it unanchored took the coupon from 72
     # zero-flow moves to 1,435. Anchoring is what turns a loose end from an
     # odd-degree T-junction into part of the walk.
-    fill, anchors, atomic = [], [], []
+    fill, anchors, atomic, mono = [], [], [], []
 
-    def add(region, paths, keep_order=False):
+    def add(region, paths, keep_order=False, monotonic=False):
         if not paths:
+            return
+        if monotonic:
+            mono.extend(paths)
             return
         (atomic if keep_order else fill).extend(paths)
         if not anchor:
@@ -108,12 +133,13 @@ def layer_paths(regions, i, w, wall_loops=3, filler=None, density=0.15,
             anchors.extend(R.anchor_ends(paths, bnd))
 
     if solid is not None and not solid.is_empty:
-        # keep_order: the skin's adjacency IS its smoothness
         add(solid, solid_fill(solid, w, filler, z, i), keep_order=True)
+    if top is not None and not top.is_empty:
+        add(top, _in_order(solid_fill(top, w, filler, z, i)), monotonic=True)
     sparse = cls.get(D.SPARSE)
     if sparse is not None and not sparse.is_empty:
         add(sparse, filler.fill(sparse, density=density, z=z, layer_id=i))
-    return walls, fill, anchors, atomic
+    return walls, fill, anchors, atomic, mono
 
 
 def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
@@ -157,7 +183,7 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
         if reg is None or reg.is_empty:
             continue
 
-        walls, fill, anchors, atomic = layer_paths(
+        walls, fill, anchors, atomic, mono = layer_paths(
             regions, li, w, wall_loops, filler, density, z, overlap, anchor,
             top_shell, bottom_shell, inners)
         paths = list(walls) + list(fill) + list(anchors)
@@ -251,6 +277,58 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
                          + (f" F{feed}" if feed != cur_f else ""))
                 cur_f = feed
             pos = pts[-1]
+            st["runs"] += 1
+
+        # --- the visible top surface, laid in order ---------------------
+        #
+        # Emitted OUTSIDE the Euler walk, because the walk's freedom to
+        # re-order is exactly what ruins a skin. Strips arrive already sorted
+        # across the fill direction and each is internally a serpentine, so
+        # printing them in sequence gives every bead a warm neighbour.
+        #
+        # Continuity is not necessarily lost: consecutive strips are adjacent,
+        # so the hop between them is short and over material already down, and
+        # it can be extruded like any other connector. Where it cannot, we
+        # travel -- and on the one layer anyone actually looks at, that is the
+        # right way round.
+        for strip in mono:
+            strip = np.asarray(strip, float)
+            if len(strip) < 2:
+                continue
+            ok = False
+            if pos is not None:
+                d = float(np.hypot(*(strip[0] - pos)))
+                if d <= MAX_CONNECT and (d < 1e-9 or
+                                         reg.covers(LineString([pos, strip[0]]))):
+                    ok = True
+                    if d > 1e-6:
+                        g.append(f"; FEATURE: Top surface")
+                        g.append(f"G1 X{strip[0][0]:.3f} Y{strip[0][1]:.3f} "
+                                 f"E{d * epm:.5f} F{feed}")
+                        st["filament_mm"] += d * epm
+            if not ok:
+                st["travels"] += 1
+                g.extend([f"G1 E-{retract:.3f} F1800",
+                          f"G1 Z{z + zoff + hop:.3f}",
+                          f"G1 X{strip[0][0]:.3f} Y{strip[0][1]:.3f} F{f_travel}",
+                          f"G1 Z{z + zoff:.3f}",
+                          f"G1 E{retract:.3f} F1800"])
+            g.append("; FEATURE: Top surface")
+            g.append(f"; LINE_WIDTH: {w}")
+            seg = np.linalg.norm(np.diff(strip, axis=0), axis=1)
+            carry, cur_f = 0.0, None
+            for (x, y), dd in zip(strip[1:], seg):
+                carry += dd
+                if carry < 0.02:
+                    continue
+                e = carry * epm
+                st["filament_mm"] += e
+                st["extruded_mm"] += carry
+                carry = 0.0
+                g.append(f"G1 X{x:.3f} Y{y:.3f} E{e:.5f}"
+                         + (f" F{feed}" if feed != cur_f else ""))
+                cur_f = feed
+            pos = strip[-1]
             st["runs"] += 1
 
     g.append(f"G1 E-{retract:.3f} F1800")

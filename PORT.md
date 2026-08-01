@@ -697,9 +697,28 @@ circuit free to choose when to enter it.
 surface into several strips. Each strip is internally perfect; the router still
 picks the order BETWEEN strips freely. Forcing that too means the top layer
 cannot be freely routed at all -- which is exactly what Ivy proposed at the
-outset ("at least for the last layer"). That is the next change: emit
-top-surface strips as their own ordered pass, accepting one break in continuity
-on the visible layer, because on the layer you can see, surface wins.
+outset ("at least for the last layer"). **DONE.** The TOP surface is now emitted outside the Euler walk, as its own
+pass, strips sorted across the fill direction. Bottom and internal-solid still
+go through the router -- nobody sees them and continuity is worth more there.
+
+Measured on the emitted G-code (not the intermediate structures) for the final
+layer: order fidelity **0.131 -> 0.596**. Cost: travels over the whole coupon
+went **6 -> 52**, about 2.5 per layer. On the one layer anyone looks at, that
+is the right way round. Filament -0.01%, nothing outside the region, PASS.
+
+**And an attempt that had to be thrown away.** I then tried to implement Orca's
+region rule exactly -- `generate_montonous_regions` continues a region only
+while the overlap is EXACTLY ONE piece each way, which is what makes a hole end
+a region rather than being hopped around. The rule is right and our 0.596
+instead of ~1.0 is precisely because we lack it. My implementation of it was
+wrong: the bookkeeping that retires a finished strip was incoherent and it
+**dropped 30% of the material** -- filament fell 1731 -> 1217 mm -- while
+reporting a worse fidelity than before.
+
+The filament invariant caught it in one line. That check exists because a
+change can improve every metric you were looking at while quietly destroying
+the object, and this is the fourth time tonight it has earned its place.
+Reverted; the region rule remains the correct next step, implemented properly.
 
 ## Phase 5 — integration
 
