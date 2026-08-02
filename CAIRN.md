@@ -227,6 +227,24 @@ layer 0 of `L0_rev`, capsule coverage at sampled points:
 
 **13% extra material every millimetre, the entire length of the stroke.**
 
+**CORRECTED, SAME DAY, AND THE CORRECTION MATTERS.** Ivy: *"WHY CAN'T WE JUST
+LAY DOWN OOOOOONE LINE????"* We do. The nozzle does not stop between G-code
+moves -- it is continuous motion with continuous extrusion, so the plastic is
+one unbroken ribbon and **there are no interior caps in the part.** The +13.1%
+above was measured on a model that buffers every segment into its own capsule
+with round ends; it is an artefact of that model, the third time in one day
+that flattening a continuous thing into pieces produced a confident wrong
+number (see also: arcs as chords, twice).
+
+What IS physically real at a vertex, and it is smaller: the path TURNS, so the
+inside of the turn covers less distance than the centreline while receiving the
+same flow per millimetre of centreline. Material piles on the inside of every
+corner. That is cornering compensation, not a cap, and it scales with TURN
+ANGLE -- which is why halving the vertex count helped and why an arc beats a
+chord. Do not implement a cap correction; it was tried and starved the
+straights (below). Implement the corner term, and measure it against turn angle
+rather than against vertex count.
+
 **Why it hid from everything.** Every check in this repo measures the COMMANDED
 PATH, and the path is fine -- crossings 0, wall 100.00%, continuity 100.0%,
 spacing 0.535 identical to the top layer, velocity flat, flow flat. The error
