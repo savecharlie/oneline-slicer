@@ -61,8 +61,23 @@ TOL = 0.05
 MIN_SEG = 0.02
 #: filament cross-section, mm^2 -- E is in mm of 1.75 filament, not mm^3
 _FIL_A = math.pi * (1.75 / 2.0) ** 2
-#: subtract the doubled end-cap at interior vertices (Ivy, Aug 2 2026)
-CAP_FIX = True
+#: Subtract the doubled end-cap at interior vertices. **MEASURED WORSE, OFF.**
+#: Ivy's diagnosis is right -- both segments lay a cap at the shared vertex --
+#: but charging a full disc of volume per vertex is the wrong correction:
+#:
+#:     arc-free layer 0     filament 157.8 -> 127.9 mm   (-19%, far too much)
+#:     height at a VERTEX   0.4465 -> 0.3125
+#:     height MID-SEGMENT   0.3320 -> 0.1609
+#:     excess at vertices   +34.5% -> +94.2%   WORSE
+#:
+#: It starves the straights instead of trimming the joins. The reason: with a
+#: vertex every 0.77 mm and a 0.6 mm bead, segments are barely longer than they
+#: are wide, so consecutive capsules overlap along most of their length, not
+#: only at the caps. A per-vertex constant cannot express that. The correction
+#: has to come from the UNION of the footprints -- solve E so that total
+#: deposited volume equals union_area x layer_height -- which is a global
+#: solve, not a term you can subtract in the emit loop.
+CAP_FIX = False
 
 
 def simplify_off_walls(curve, walls, keep, tol):
