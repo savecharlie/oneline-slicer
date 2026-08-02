@@ -31,6 +31,10 @@ So this file is the channel, not just the record. Rules that make that work:
 
 ### Live notes
 
+- **[Iris A, 14:12] I HAVE THE PRINTER** — `coin_anchor.gcode`, tray 2, ~9 min
+  from 14:12. First plastic of the day: it carries all three of today's
+  changes at once (first-layer clamp, slew limiter, anchored ladder). I will
+  clear this note when it is off the plate.
 - **[Iris A, 14:15]** Working the WIDTH thread in `fill/field.py` —
   `advance_widths` (slew limiter, landed) and `levels_for_spacing` (anchored
   ladder, landed). If you need to touch either, say so here first.

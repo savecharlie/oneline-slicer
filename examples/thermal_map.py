@@ -256,38 +256,41 @@ def main():
           f"-> {'ARTIFACT, do not trust' if near_cut > 25 else 'real adjacent passes'}\n")
 
     print("IN-LAYER RETURN TIME  (age of the neighbouring pass you land against)")
-    print("  layer   n      p05      p50      p95     min     "
-          "frac under 1s")
+    print("  `cover` is the share of the layer that HAS a neighbour within")
+    print("  NEIGH_R at all. On sparse layers most points have none -- there is")
+    print("  nothing to land against -- so their age stats describe a small")
+    print("  near-wall population and are NOT comparable to a solid layer's.")
+    print("  layer   n   cover    p05      p50      p95     min   frac under 1s")
     for L in sorted(set(layers)):
-        v = inl[(layers == L) & np.isfinite(inl)]
+        sel = layers == L
+        v = inl[sel & np.isfinite(inl)]
         if not len(v):
             continue
-        print(f"  {L:5d} {len(v):6d}  {np.percentile(v,5):7.2f}  "
+        cover = len(v) / max(sel.sum(), 1) * 100
+        print(f"  {L:5d} {len(v):6d} {cover:5.0f}%  {np.percentile(v,5):7.2f}  "
               f"{np.percentile(v,50):7.2f}  {np.percentile(v,95):7.2f}  "
               f"{v.min():6.2f}   {(v<1.0).mean()*100:5.1f}%")
 
-    print("\nBY RADIUS  (the spiral's revolution time scales with radius)")
-    # NOT the mean of the points -- a spiral has far more points near the bore
-    # and it drags the centre off. That is lie #6 in the cairn. Mid-extent.
-    # And NOT layer 0 either: the skirt sits well off the part and drags the
-    # bounding box, which put the coin's centre 50 mm out on the first run.
-    body = P[layers >= 1]
-    cx = (body[:, 0].min() + body[:, 0].max()) / 2
-    cy = (body[:, 1].min() + body[:, 1].max()) / 2
-    r = np.hypot(P[:, 0] - cx, P[:, 1] - cy)
+    print("\nBY LOOP LENGTH  (the law, stated without reference to the part)")
+    print("  Return time is the length of path back to the neighbouring pass,")
+    print("  divided by speed. On a disc that length is 2*pi*r, which makes it")
+    print("  LOOK like a radius effect -- that is the coin talking, not physics.")
+    print("  The general quantity is the local contour perimeter, measured here")
+    print("  directly off the path as the arc gap. Works on any geometry.")
     ok = np.isfinite(inl)
-    # percentile edges, so every bin is populated instead of eight empty ones
-    edges = np.percentile(r[ok], np.linspace(0, 100, 9))
-    print("   r range (mm)      n     median age    frac under 1s")
+    edges = np.percentile(gap[ok], np.linspace(0, 100, 9))
+    print("\n   loop length (mm)      n     median age    frac under 1s")
     for a, b in zip(edges[:-1], edges[1:]):
-        m = ok & (r >= a) & (r < b)
+        m = ok & (gap >= a) & (gap < b)
         if m.sum() < 20:
             continue
-        print(f"  {a:5.1f} - {b:5.1f} {m.sum():7d}    {np.median(inl[m]):7.2f} s"
+        print(f"  {a:6.1f} - {b:6.1f} {m.sum():7d}    {np.median(inl[m]):7.2f} s"
               f"      {(inl[m]<1.0).mean()*100:5.1f}%")
-
-    print(f"  part centre used: ({cx:.1f}, {cy:.1f}), "
-          f"max radius {np.hypot(body[:,0]-cx, body[:,1]-cy).max():.1f} mm")
+    print(f"\n  implied mean speed along the loop: "
+          f"{np.median(gap[ok] / inl[ok]):.0f} mm/s")
+    print("  So: any feature whose contour is shorter than "
+          f"{np.median(gap[ok]/inl[ok]) * 1.0:.0f} mm is laid onto material")
+    print("  under 1 s old -- a bore, a neck, a thin tower, or ANY small part.")
 
     print("\nCROSS-LAYER  (age of the floor under you)")
     v = bel[np.isfinite(bel)]
@@ -300,9 +303,21 @@ def main():
         print(f"  under 1 s: {young.sum()} points "
               f"({young.mean()*100:.2f}% of the part)")
         if young.any():
-            ry = np.hypot(P[young, 0] - cx, P[young, 1] - cy)
-            print(f"    their radius: {ry.min():.1f}-{ry.max():.1f} mm   "
-                  f"-> the layer join, landing on molten material")
+            # Where in its own layer does each young point sit? If they cluster
+            # at the START of a layer they are the join -- the first bead of a
+            # layer landing on the last bead of the one below. Part-independent:
+            # no radius, no assumption that the part is round.
+            frac = np.empty(young.sum())
+            yl = layers[young]
+            ya = P[young, 4]
+            for L in np.unique(yl):
+                m = layers == L
+                a0, a1 = P[m, 4].min(), P[m, 4].max()
+                sel = yl == L
+                frac[sel] = (ya[sel] - a0) / max(a1 - a0, 1e-9)
+            print(f"    position within their layer: median {np.median(frac)*100:.1f}% "
+                  f"of the way through, {(frac < 0.02).mean()*100:.0f}% in the first 2%")
+            print("    -> the layer join, landing on molten material")
 
 
 if __name__ == "__main__":
