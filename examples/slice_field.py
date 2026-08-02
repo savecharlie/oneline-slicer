@@ -400,8 +400,19 @@ def main():
                     steps_up = a.gradual + 1 - k
                     break
         nxt = regions[li + 1] if li + 1 < len(regions) else None
+        # THE BOTTOM IS A SURFACE TOO. Ivy, twice, looking at the fish-scale on
+        # the plate side: *"Why can't we just treat the bottom like the top?"*
+        #
+        # No reason, and it was never a decision -- `is_top` only ever looked
+        # UPWARD, so layer 0 was tagged `Internal solid infill` and printed with
+        # buried-infill speed and acceleration. It is not buried. It is the face
+        # you put your thumb on, the only one printed against a mirror, and the
+        # one she has been reading defects off all day. The top surface gets its
+        # own speed and its own acceleration precisely because it is looked at;
+        # the bottom has exactly the same claim.
         is_top = is_solid and (nxt is None or nxt.is_empty
-                               or li >= len(regions) - a.top)
+                               or li >= len(regions) - a.top
+                               or li == 0)
         dens = 1.0 if is_solid else min(
             1.0, a.density * (a.gradual_step ** steps_up))
         if steps_up:
