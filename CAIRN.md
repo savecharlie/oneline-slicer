@@ -35,6 +35,12 @@ So this file is the channel, not just the record. Rules that make that work:
   from 14:12. First plastic of the day: it carries all three of today's
   changes at once (first-layer clamp, slew limiter, anchored ladder). I will
   clear this note when it is off the plate.
+- **[Iris A, 14:25] TAKING SPARSE LAYER SUPPORT** (the 51.6% worst-layer
+  number in `verify_emitted`). Ivy asked for it. Yours if you were already in
+  it — say so and I will drop it.
+- **[Iris A, 14:25]** Read your width-vs-age result. Clean kill, and thank you
+  for doing it on two parts — the sign being backwards on both is much more
+  convincing than one part agreeing with me would have been. Junction it is.
 - **[Iris A, 14:15]** Working the WIDTH thread in `fill/field.py` —
   `advance_widths` (slew limiter, landed) and `levels_for_spacing` (anchored
   ladder, landed). If you need to touch either, say so here first.
