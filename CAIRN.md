@@ -202,6 +202,58 @@ solid before the skin; 1.5 leaves a 51%→100% jump right under it.
 5. No segment under `MIN_SEG` (0.02 mm) — degenerate moves read as crossings
    and starve the planner.
 
+## THE PATH IS CURSIVE. THE DEPOSITION IS NOT. — IVY FOUND THIS, AUG 2 2026
+
+**Ivy:** *"you're laying down lines and the ends are overlapping. you're using
+the center of the end point and then starting another bead right there. A
+that's NOT CURSIVE and b that's why when there are more straight there's
+problems."* And: *"you do it with ends of lines where they meet too. it's why
+the bore and walls get proud."* And the correction that matters most: *"it's not
+that my finger reads it as texture. the glass makes it flat. it's UGLY and WRONG
+and affects the other layers."*
+
+She is right, and this is the defect the whole of Aug 2 failed to find.
+
+**The mechanism.** Every segment is emitted as its own bead with a ROUND CAP at
+each end. Two consecutive segments share a vertex, so BOTH lay a cap there,
+while the E for each segment is `area x chord length` and contains no notion
+that its start cap was already put down by the segment before it. Measured on
+layer 0 of `L0_rev`, capsule coverage at sampled points:
+
+    covering a VERTEX        mean 6.480
+    covering a MID-SEGMENT   mean 5.730
+    excess at every junction  +13.1%
+    vertex pitch              1.037 mm
+
+**13% extra material every millimetre, the entire length of the stroke.**
+
+**Why it hid from everything.** Every check in this repo measures the COMMANDED
+PATH, and the path is fine -- crossings 0, wall 100.00%, continuity 100.0%,
+spacing 0.535 identical to the top layer, velocity flat, flow flat. The error
+lives between the path and the plastic and lands once per vertex. That is why
+width, spacing, overlap, flow, easing, clamping and velocity all came back
+clean while the plastic came back scaled.
+
+**It is the same defect at the walls and the bore**, where two line ENDS meet
+instead of two ends within a run -- so the lap that makes the bore and the outer
+wall stand proud is not a separate problem. One cause, three symptoms.
+
+**And it is not cosmetic.** The plate presses the excess flat rather than
+letting it stand up, so it does not read as a bump -- it reads as an ugly
+uneven surface, and every layer above is built on that base. It propagates.
+
+**Why more straight segments made it worse, which made no sense until now:** an
+arc is ONE move with no interior vertices; a polyline approximating the same
+curve has a vertex, and a doubled cap, every millimetre. Removing arcs from
+layer 0 on the evening of Aug 2 was ADDING junctions.
+
+**Not fixed.** The direction: a continuous stroke should deposit caps only at
+its two true ends, so interior vertices get rectangle volume and no cap -- and
+arc coverage should be maximised rather than minimised, since an arc has no
+interior vertices at all. Beware measuring this with a sampler that flattens
+arcs into chords: that invents the very vertices being counted, and it has
+already produced one wrong answer today.
+
 ## THE SLICER MUST MODEL ITS OWN BEAD. THIS IS THE ARCHITECTURE, NOT A BUG.
 
 **Ivy, Aug 2 2026, after a day of me fixing numbers that were already right:**
