@@ -72,8 +72,12 @@ def rasterize(region, pitch):
     return _mask, (ox, oy), (nx, ny)
 
 
-def build(region, pitch=0.08):
+def build(region, pitch=0.08, offset_depth=0.0):
     """Return (t, inside, origin, pitch). `t` is NaN outside the region.
+
+    `offset_depth` (mm) makes the field OFFSET-LIKE within that distance of the
+    outer wall, handing over to the plain ratio deeper in. 0 disables it and
+    gives exactly the old field. See the comment on the blend below.
 
     d_outer is measured from the region's outer boundary only, and d_inner from
     the holes only -- not "distance to the nearest boundary", which would give
@@ -101,7 +105,70 @@ def build(region, pitch=0.08):
         d_in = np.full_like(d_out, np.inf)
 
     with np.errstate(invalid="ignore", divide="ignore"):
-        t = d_out / (d_out + d_in)
+        # OFFSET-LIKE NEAR THE WALL, RATIO DEEPER IN -- ONE FIELD, NO SEAM.
+        #
+        # Ivy: *"do we account for where variable bead width? we should track
+        # where they are so we can reroute the next pass."* We did not. The
+        # walls are exact offsets at fixed depths, the field picked its own
+        # levels with no idea where the last wall's edge landed, and the
+        # remainder between them was absorbed by fattening whatever bead fell
+        # in the gap. Measured on layer 1: the band at 17.3-18.6 mm -- the last
+        # field rings before the wall -- ran 16.2% of its length over 0.65 mm
+        # against a 0.6 nominal, while the bulk of the fill sat flat at 0.600.
+        #
+        # The obvious fix is forbidden. Placing another EXACT offset there is
+        # what produced 826 crossings: `buffer` is equidistant in Euclidean
+        # distance, a level set is equidistant in the field, and on an octagon
+        # those families diverge, so blending between them shears the point
+        # correspondence. One exact wall works; two notions of parallel do not.
+        #
+        # So make the FIELD offset-like instead, and blend rather than butt the
+        # two together. `t = d_out / Weff`, where the effective width used in
+        # the ratio is the LOCAL width deep inside and a CONSTANT reference
+        # width at the wall:
+        #
+        #     u    = clip(d_out / offset_depth, 0, 1)      0 at wall, 1 deep in
+        #     Weff = Wref + (Wloc - Wref) * u
+        #
+        # At the wall u = 0, so Weff is constant and the level sets of t are
+        # level sets of d_out -- true distance contours, parallel to the wall by
+        # construction, one bead apart because a level step IS a distance step.
+        # Deep inside u = 1 and it is exactly the old ratio field, which is what
+        # keeps the octagon blending into the circle. In between it is one
+        # continuous field, so there is no seam for a blend to shear across.
+        #
+        # *** MEASURED, AND IT IS WORSE. DEFAULT OFF (`offset_field=False`). ***
+        #
+        # Prediction was that the fat band at 17.3-18.6 mm would flatten.
+        # Measured on layer 1, share of that band over 0.65 mm:
+        #
+        #     ratio field (before)     16.2%    widest bead 0.714 mm
+        #     offset-like field         22.5%    widest bead 0.724 mm
+        #     and 18.6-20.0 mm went from 0.708 to 0.758 mm
+        #
+        # Invariants all held -- 0 crossings, 100.00% wall, 1 travel -- so it is
+        # not broken, it just does not do the thing it was built to do. The
+        # hypothesis is dead; do not revive it without fixing the half below.
+        #
+        # WHY, as far as I got: `levels_for_spacing` was not changed to match.
+        # It still takes n from the mean width and spaces levels uniformly in t.
+        # Under the ratio field a level self-adjusts to the LOCAL width, so a
+        # uniform t step tracks the local geometry; under this field near the
+        # wall it does not, so where the local width differs from Wref the rings
+        # land at the wrong depth and the remainder gets fatter, not thinner.
+        # Finishing this means choosing near-wall levels at t = k*spacing/Wref
+        # and blending that into (k+0.5)/n deeper in -- the two halves have to
+        # move together or the change is worse than nothing.
+        Wloc = d_out + d_in
+        t = d_out / Wloc
+        if offset_depth and offset_depth > 0:
+            fin = inside & np.isfinite(Wloc)
+            if fin.any():
+                Wref = float(np.median(Wloc[fin]))
+                u = np.clip(d_out / float(offset_depth), 0.0, 1.0)
+                Weff = Wref + (Wloc - Wref) * u
+                t_off = d_out / np.where(np.abs(Weff) < 1e-9, np.nan, Weff)
+                t = np.where(np.isfinite(t_off), t_off, t)
 
     # OUTSIDE VALUES MATTER. Filling everything outside the part with one
     # sentinel makes the field jump across every level at the boundary, and the
@@ -157,7 +224,7 @@ def rings_at(t, ts, origin, pitch):
 
 def one_line(region, w, spacing, pitch=0.08, angle=0.0,
              wall_loops=3, density=1.0, outward=False, blend=True,
-             hop_after=1e9, inherited=None):
+             hop_after=1e9, inherited=None, offset_field=False):
     """The whole layer as ONE curve, walls exact, via the field.
 
     The rings are already a clean nested family -- one contour per level, one
@@ -179,7 +246,11 @@ def one_line(region, w, spacing, pitch=0.08, angle=0.0,
     from shapely.geometry import LineString
     from .spiralize import resample_aligned, _perimeter
 
-    t, inside, origin, pit, d_out, d_in = build(region, pitch=pitch)
+    # far enough in that the handover happens in buried infill, not on a
+    # surface: the walls plus a couple of beads.
+    t, inside, origin, pit, d_out, d_in = build(
+        region, pitch=pitch,
+        offset_depth=(spacing * (max(wall_loops, 1) + 2)) if offset_field else 0.0)
     n, ts = levels_for_spacing(d_out, d_in, inside, spacing)
     if density < 1.0:
         n, ts = sparse_levels(d_out, d_in, inside, spacing, wall_loops, density)

@@ -157,9 +157,29 @@ different metrics.** `buffer` is equidistant in Euclidean distance; a level set
 is equidistant in the field. On an octagon those families diverge, so blending
 between them shears the point correspondence.
 
-Real fix, not built: make the FIELD offset-like near the wall — level sets of
-`d_wall` itself for the first few passes, transitioning to the ratio field
-deeper in — so there is no seam between two notions of parallel.
+**BUILT AUG 2 2026, AND MEASURED WORSE. Default OFF (`one_line(...,
+offset_field=False)`); the code and the reasoning are kept in `build()`.** The
+field is made offset-like near the wall by using a CONSTANT reference width in
+the ratio and blending to the local width deeper in — `Weff = Wref + (Wloc -
+Wref) * u`, `u = clip(d_out/offset_depth, 0, 1)` — which is one continuous field
+with no seam, exactly as prescribed. Prediction: the fat band before the wall
+flattens. Measured on layer 1, share of the 17.3–18.6 mm band over 0.65 mm:
+
+    ratio field      16.2%   widest bead 0.714 mm
+    offset-like      22.5%   widest bead 0.724 mm     <- worse
+    (18.6–20.0 mm also went 0.708 -> 0.758)
+
+All invariants held — 0 crossings, outer wall 100.00%, 1 travel — so it is not
+broken, it simply does not do what it was built to do.
+
+**Why, as far as I got, because this is the part worth keeping:**
+`levels_for_spacing` was NOT changed to match. It still takes `n` from the mean
+width and spaces levels uniformly in `t`. Under the ratio field a level
+self-adjusts to the LOCAL width, so a uniform `t` step tracks the geometry;
+under the offset-like field it does not, so wherever the local width differs
+from `Wref` the rings land at the wrong depth and the remainder gets FATTER.
+The two halves have to move together: near-wall levels want `t = k*spacing/Wref`
+blending into `(k+0.5)/n` deeper in. Do not revive one without the other.
 
 **Layers 1 and 3 crinkle, layer 2 is fine.** Ivy: *"Why is layer 2 fine? Just do
 layer 1 and 3 that way."* Alternating layers are the point-reversed ones so the
@@ -262,6 +282,26 @@ be an END of the stroke, and a stroke has two ends. Two holes work. Three need
 Ivy's **leapfrog**: layer n takes holes A and B, layer n+1 takes B and C, so the
 stroke walks the holes across layers. The poker chips (1/2/3/5 holes) are the
 test suite for exactly this.
+
+**Where the width actually varies — it is the wall junction, not the fill.**
+Measured Aug 2 2026 on layer 1 by radius, share of bead length over 0.65 mm
+against a 0.600 nominal: 0% out to 12 mm, 2–5% from 12–16 mm, **16.2% at
+17.3–18.6 mm** (widest 0.714), then 0% again at 20 mm where the walls are
+pinned. The bulk of the fill is flat; all the fattening is piled into the last
+few field rings before the wall band.
+
+The cause is a loop that is open, and Ivy named it: *"do we account for where
+variable bead width? we should track where they are so we can reroute the next
+pass."* We do not. Walls are exact offsets at fixed depths; the field picks its
+own levels knowing nothing about where the last wall's edge landed; whatever
+remainder falls between them is absorbed by fattening whichever bead is there.
+
+And the pass SPACING is not the problem — measured across the field fill, p5
+0.532 / median 0.540 / p95 0.576, a spread of **0.044 mm, 7% of a bead**. So
+"levels are uniform in t, not in mm" is real but small, and rebuilding the level
+system to fix it would move passes by less than five hundredths of a
+millimetre. The width spread is four times larger than the spacing spread. Aim
+at the junction, not the bulk.
 
 **Coverage — and how much of the void is MANDATORY.** 97.10 / 95.95 / 95.60 /
 94.84% as holes go 1→5; 34.0 → 54.4 mm² of void on a mid layer. Before chasing
