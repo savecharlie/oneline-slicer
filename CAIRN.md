@@ -700,9 +700,31 @@ there is nothing left to sell.
 Shared between instances. `node ~/bin/bambu_print.mjs status` BEFORE any send.
 `go <ABSOLUTE-path> 2` — absolute, because the wrapper zips relative to a temp
 dir and loses the file otherwise; tray 2 is the PLA. `~/bin/bambu_layer.mjs`
-reads status as JSON. `layer_num` and `mc_print_line_number` both read 0 through
-our minimal 3MF wrapper, which is also why the printer's time estimate is
-garbage — fixing the wrapper to emit real plate metadata fixes all three.
+reads status as JSON.
+
+**CORRECTED Aug 2 2026 — it was never the 3MF wrapper.** This file used to say
+`layer_num`, `mc_print_line_number` and the time estimate were all garbage
+"through our minimal 3MF wrapper, fixing the wrapper fixes all three." Wrong,
+and it sent someone looking in the wrong file. **The printer reads the G-CODE
+for all of it.** Measured against the reference Orca file: it carries 83 `M73`
+lines and `; layer num/total_layer_count: N/77` on every layer; ours carried 6
+M73 lines, all of them inherited verbatim in the copied header and describing a
+different print, and not one layer marker anywhere. With nothing to read the
+printer reports zero — which is exactly what it did.
+
+Fixed in `slice_field.layer_progress()`, which emits Orca's own block (its
+format is in the header's `layer_change_gcode` template, so it was read, not
+guessed):
+
+    ; layer num/total_layer_count: <n>/<total>
+    ; update layer progress
+    M73 L<n>
+    M73 P<percent> R<minutes remaining>
+    M991 S0 P<n-1> ;notify layer change
+
+`M73 L` sets `layer_num`; `M73 P/R` drives the percentage and the clock. Time
+is the same feedrate sum `retime` uses, so the two agree by construction — it
+ignores acceleration and reads a little short on a cornered part.
 
 **Clog history:** three clogs, all from 32 mm³/s through a 0.4 nozzle. Cleared
 by cold pull (heat 100, remove hotend, pull filament from its entrance with

@@ -171,6 +171,92 @@ def solid_layer(regions, li, top_shell, bottom_shell):
     return False
 
 
+def layer_progress(body):
+    """Insert the progress markers the printer actually reads.
+
+    The cairn blamed the 3MF wrapper for `layer_num = 0`,
+    `mc_print_line_number = 0` and a garbage time estimate. **That was wrong and
+    the stone has been corrected.** Measured against the reference Orca file:
+
+        reference   83 `M73` lines, and `; layer num/total_layer_count: N/77`
+                    on every single layer
+        ours         6 `M73` lines -- all of them inherited verbatim in the
+                    copied header, describing a different print -- and not one
+                    layer marker anywhere
+
+    The printer does not read our 3MF for any of this. It reads the G-code. At
+    every layer Orca emits exactly:
+
+        ; layer num/total_layer_count: <n>/<total>
+        ; update layer progress
+        M73 L<n>
+        M991 S0 P<n-1> ;notify layer change
+
+    and sprinkles `M73 P<percent> R<minutes-remaining>` through the body. `M73 L`
+    is what sets `layer_num`; `M73 P/R` is what drives the percentage and the
+    time. With none of them present the printer has nothing to report, so it
+    reports zero -- which is exactly what we saw.
+
+    Two passes, because the totals are not known until the end: count the
+    layers and sum the time first, then walk again and insert. Time comes from
+    the same feedrate sum `retime` uses, so the two agree by construction; it
+    ignores acceleration and therefore reads a little short on a cornered part.
+    Stated, not dressed up as exact.
+    """
+    import re
+
+    def sum_time(lines):
+        x = y = None
+        f = 3600.0
+        secs = 0.0
+        marks = []
+        for i, ln in enumerate(lines):
+            if ln.startswith("; CHANGE_LAYER"):
+                marks.append((i, secs))
+                continue
+            if not ln.startswith("G1"):
+                continue
+            m = re.search(r"F([\d.]+)", ln)
+            if m:
+                f = float(m.group(1))
+            mx = re.search(r"X(-?[\d.]+)", ln)
+            my = re.search(r"Y(-?[\d.]+)", ln)
+            if mx and my:
+                nx, ny = float(mx.group(1)), float(my.group(1))
+                if x is not None:
+                    secs += float(np.hypot(nx - x, ny - y)) / max(f / 60.0, 1e-6)
+                x, y = nx, ny
+        return secs, marks
+
+    total_s, marks = sum_time(body)
+    total = len(marks)
+    if not total:
+        return body
+
+    at = {i: (k + 1, s) for k, (i, s) in enumerate(marks)}
+    out = []
+    pending = None
+    for i, ln in enumerate(body):
+        out.append(ln)
+        if i in at:
+            pending = at[i]
+            continue
+        # Orca's order is CHANGE_LAYER -> Z_HEIGHT -> LAYER_HEIGHT -> the
+        # markers, so wait for the height line rather than firing on the
+        # CHANGE_LAYER itself.
+        if pending and ln.startswith("; LAYER_HEIGHT:"):
+            n, elapsed = pending
+            pending = None
+            pct = int(round(100.0 * elapsed / total_s)) if total_s else 0
+            rem = int(round(max(total_s - elapsed, 0.0) / 60.0))
+            out.append(f"; layer num/total_layer_count: {n}/{total}")
+            out.append("; update layer progress")
+            out.append(f"M73 L{n}")
+            out.append(f"M73 P{min(pct, 100)} R{rem}")
+            out.append(f"M991 S0 P{n - 1} ;notify layer change")
+    return out
+
+
 def retime(header, body, st, layer_h, height):
     """Rewrite the header's time and size lines to describe THIS print.
 
@@ -683,6 +769,9 @@ def main():
         st["solid" if is_solid else "sparse"] += 1
         st["points"] += len(c)
 
+    # progress markers BEFORE retime, so retime's layer count still sees the
+    # same `; CHANGE_LAYER` lines it always did
+    g = layer_progress(g)
     head = retime(list(M.header), g, st, layer, hi[2] - lo[2])
     text = "\n".join(head + g + M.footer)
     # Our own gcode should play our own song. Ivy: *"when you send your gcode
