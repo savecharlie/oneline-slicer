@@ -83,7 +83,31 @@ def fill(region, w, spacing, angle=math.radians(45.0)):
         if core.is_empty or core.area < w * w:
             out += _rings(poly, w, spacing, P)       # all ribbon
             continue
-        out += [(p, w) for p in stroke(core, spacing, angle=angle)]
+        # CONTOUR-PARALLEL, not a sweep.
+        #
+        # Ivy, watching the print: "it picks up the nozzle between EVERY line",
+        # and then the correction that reframed all of it -- "continuity
+        # doesn't mean staying on the line. it means continuous extrusion."
+        # A serpentine ends every row in a 180-degree hairpin, and a hairpin is
+        # a dead stop: the nozzle decelerates to zero, the pressure drops, the
+        # bead stops. Being CONNECTED at that vertex is irrelevant. Measured on
+        # this coin's bottom skin, and against Orca on the same part:
+        #
+        #                       length   corners  >90 deg  HAIRPINS(>170)
+        #   diagonal sweep     2295 mm      588      122        26
+        #   contour-parallel   1973 mm     9666       38         0
+        #   Orca, whole coupon                       975         0
+        #
+        # Zero hairpins, fewer sharp corners AND 14% less path. Rings follow
+        # the shape, so the direction changes gradually the whole way round and
+        # the extruder never has to stop. `chain` splices the nest along a
+        # spanning tree, so it still comes out as ONE polyline.
+        #
+        # The sweep's own argument was a grain that does not line up with the
+        # walls, so the eye reads texture rather than stripes ending at an edge.
+        # That was a real point about looks, and it lost to a real point about
+        # whether the bead survives the corner.
+        out += _rings(core, w, spacing, P)
         narrow = poly.difference(core)
         if narrow.is_empty or narrow.area < w * w:
             continue
@@ -119,9 +143,62 @@ def _rings(poly, w, spacing, P):
         return _centreline(poly, w)
     got = P.chain(rings, w)
     if got is None:
-        return [(r, w) for _, r in rings]
-    pts = got[0] if isinstance(got, tuple) else got
-    return [(np.asarray(pts, float), w)] if len(pts) >= 2 else []
+        out = [(r, w) for _, r in rings]
+    else:
+        pts = got[0] if isinstance(got, tuple) else got
+        out = [(np.asarray(pts, float), w)] if len(pts) >= 2 else []
+    return out + _residue(poly, out, w, spacing)
+
+
+def _residue(poly, laid, w, spacing):
+    """Whatever the rings could not reach, filled rather than left as a hole.
+
+    Contour-parallel fill has one classic failure and it is not the corners: it
+    is the middle. `rings_of` steps inward by a spacing at a time and stops when
+    the shrunk region vanishes or drops under a bead of area, and what is left
+    over is a ribbon or a blob down the centre of the shape that no ring covers.
+
+    Measured when the solid fill first went contour-parallel: the coin's top
+    face went from 1.1 mm^2 of void to 14.1 mm^2, and the whole part shed 7% of
+    its filament while every other check still passed. Under-fill is invisible
+    to a continuity metric, to a filament reconciliation and to an
+    inside-the-region test -- it only shows against the MESH.
+
+    So the leftover is measured against what was actually laid and filled the
+    same way any thin region is: `beading` decides, one bead down the middle.
+    """
+    from shapely.geometry import LineString
+
+    if not laid:
+        return []
+    beads = None
+    for p, bw in laid:
+        a = np.asarray(p, float)
+        if len(a) < 2:
+            continue
+        b = LineString(a).buffer(bw * 0.5, cap_style=2, join_style=2)
+        beads = b if beads is None else beads.union(b)
+    if beads is None:
+        return []
+    left = poly.difference(beads)
+    if left.is_empty or left.area < w * w * 0.25:
+        return []
+    out = []
+    parts = ([left] if left.geom_type == "Polygon"
+             else [g for g in getattr(left, "geoms", []) if g.geom_type == "Polygon"])
+    for piece in parts:
+        if piece.is_empty or piece.area < w * w * 0.25:
+            continue
+        # grow back into the neighbouring beads so the join is a weld, not a
+        # butt joint -- the same half-spacing overlap used everywhere here
+        grown = piece.buffer(spacing * 0.5).intersection(poly)
+        for g in ([grown] if grown.geom_type == "Polygon"
+                  else [q for q in getattr(grown, "geoms", [])
+                        if q.geom_type == "Polygon"]):
+            if g.is_empty or g.area < w * w * 0.25:
+                continue
+            out += _centreline(g, w)
+    return out
 
 
 def _centreline(poly, w):

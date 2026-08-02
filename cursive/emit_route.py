@@ -70,10 +70,16 @@ FILLET_LAYERS = 6
 FILLET_REACH = 0.8
 
 
-#: Douglas-Peucker tolerance, mm -- Orca's own `resolution`. NOT a quality
-#: dial: a deviation forty times smaller than a bead is not a visible choice,
-#: it is arithmetic noise from sampling curves and routing walks.
-RESOLUTION = 0.012
+#: Douglas-Peucker tolerance, mm. Orca's `resolution` is 0.012 and we ran that
+#: at first, but a contour-parallel fill inherits every vertex of the outline
+#: it is offset from, and the printer has a command-rate ceiling that matters
+#: more than a twelfth of a bead. Measured: our file demanded 1,414 commands/s
+#: at the 90th percentile against Orca's 239, and a starved motion planner
+#: decelerates at every segment -- which stops the bead just as surely as a
+#: hairpin does. 0.05 mm is a twelfth of a 0.6 bead: not visible, and it is
+#: still a BOUND on error, not a reshaping.
+#: NOT a quality dial. See dials.py's forbidden list.
+RESOLUTION = 0.05
 
 #: A retrace shorter than this is laid again rather than skipped: keeping the
 #: bead alive is worth more than the crumb of doubled plastic. Two bead widths.

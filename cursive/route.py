@@ -749,12 +749,30 @@ def _turn_circuit(G, start=None):
             return None
         if arrive is None:
             return next(iter(opts))
-        a = dirs[(v, arrive[0], arrive[1])]
+        # LEAVE AS STRAIGHT AS YOU CAN.
+        #
+        # `a` points BACK the way we came. This used to minimise the angle
+        # between the outgoing edge and `a`, i.e. it deliberately chose the
+        # edge that doubled back -- a U-turn at every junction, justified as
+        # "the tightest turn, and therefore the traversal that stays furthest
+        # from the centre of the junction". That is a fine goal for not
+        # smearing a junction and a disaster for the bead: a U-turn is a dead
+        # stop, the nozzle decelerates to zero and the extrusion stops there.
+        #
+        # Ivy: "continuity doesn't mean staying on the line. it means
+        # continuous extrusion." A path can be perfectly connected and still
+        # stop at every corner. Measured on the coin: 53 reversals over 170
+        # degrees, every one of them at a junction between runs, zero inside
+        # any single feature. Orca has none in a whole part.
+        #
+        # So aim at `a + pi` -- the direction we were already travelling -- and
+        # take the straightest continuation available.
+        fwd = dirs[(v, arrive[0], arrive[1])] + math.pi
         best, bestd = None, None
         for (u, k) in opts:
             if (u, k) == arrive:
                 continue
-            d = abs((dirs[(v, u, k)] - a + math.pi) % (2 * math.pi) - math.pi)
+            d = abs((dirs[(v, u, k)] - fwd + math.pi) % (2 * math.pi) - math.pi)
             if bestd is None or d < bestd:
                 best, bestd = (u, k), d
         return best if best is not None else next(iter(opts))
