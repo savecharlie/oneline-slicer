@@ -78,19 +78,18 @@ Useful flags: `--density`, `--gradual N`, `--gradual-step 2.0|1.5`,
 ## Where it stands, measured
 
 **Re-measured Aug 2 2026 on `coin_v1.stl` at `--density 0.15 --gradual 3
---gradual-step 2.0`, and this table was overstating three of its own numbers.
-Two of the five invariants below are being VIOLATED right now.** Every figure
-here is re-runnable with the commands above; if one disagrees, trust the script
-and correct this table rather than the other way round.
+--gradual-step 2.0`, against the EMITTED G-code.** Two of these were quoted
+wrong for most of a day, in both directions -- see INSTRUMENTS LIE for the
+verifier that caused it.
 
 | | |
 |---|---|
-| continuity | 100.0%, 0 pen lifts, 0 travel over the part ✓ |
-| crossings | **0** — not "0 real", zero ✓ |
-| outer wall | ⚠ **99.53%**, longest break **0.60 mm**, on layer 17 (and 99.96% / 0.05 mm on layer 12). The "100.00%, every layer" this line used to claim is FALSE on the current code — identical break in the older `coin_g2.0`, so it is not a fresh regression, it was simply never re-measured. **Invariant 2 is broken.** |
-| sparse layer support | ⚠ worst layer **51.6%** (L11–L12), not the 100% claimed. Solid layers do sit at 100%. |
+| continuity | 100.0%, 0 pen lifts, 0 travel over the part |
+| crossings | **0** — not "0 real", zero |
+| outer wall | **100.00% complete, 0.00 mm break, every layer** — measured on the emitted file with `wall_from_gcode.py`. A 99.53% / 0.60 mm figure was reported earlier the same day and was an artifact; see below. |
+| sparse layer support | ⚠ worst layer **51.6%** (L11–L12), NOT the 100% this line used to claim. Solid layers do sit at 100%. `verify_emitted.py` does read the file you give it, so this one is real. |
 | peak volumetric | 12.5 mm³/s against the profile's declared 12 |
-| min segment | 0.066 mm — no degenerate moves ✓ |
+| min segment | 0.066 mm — no degenerate moves |
 | layer joins | **0.645 mm** worst (`join_map.py`), no direction reversals. The 0.45 mm this line used to claim was measured on an older file; do not quote it. |
 | first-layer width | **0.600 mm, 100% of the layer**, since layer 0 was clamped — was 0.597–0.848 (2.12x nozzle). See the first-layer entry under Open problems. |
 
@@ -299,8 +298,22 @@ Every one of these produced a confident wrong conclusion:
 - **`representative_point()` of an annulus** as its centre — it is merely some
   point inside the ring.
 
+- **`wall_complete.py` DOES NOT READ THE FILE YOU GIVE IT.** Its `main()`
+  ignores `sys.argv` entirely, loads `STL`/`REF` from `examples.coin_hcycle`,
+  and re-generates a stroke with `layer_stroke()`. So it reports on a freshly
+  computed HCYCLE path whatever G-code you name -- and says nothing about the
+  FIELD pipeline `slice_field.py` emits. Run against two different files it
+  returned byte-identical numbers (99.53%, 0.60 mm break on layer 17), which was
+  read as "the break is in both files, so it predates today and is not a
+  regression." They matched because they were the same computation. The real
+  measurement on the emitted file is **100.00% on every layer, 0.00 mm break**:
+  the invariant was never broken. Use `wall_from_gcode.py`. A verifier that
+  silently ignores its argument is the worst kind, because every run looks like
+  a measurement of the thing you handed it.
+
 Rule: measure the emitted G-code, sample the arcs, count only extruding moves,
-and never select a population using the quantity you are about to measure.
+and never select a population using the quantity you are about to measure. And
+before trusting any verifier, check that it opens `sys.argv[1]`.
 
 **Suspected, NOT yet measured (Aug 2 2026) — two coverage numbers exist and they
 are not the same instrument.** `verify_poker_chip.py` measures the bead width
