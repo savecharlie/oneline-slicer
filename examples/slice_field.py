@@ -38,7 +38,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 import numpy as np                                          # noqa: E402
 import trimesh                                              # noqa: E402
 
-from cursive import machine, path as P                      # noqa: E402
+from cursive import jingle, machine, path as P              # noqa: E402
 from cursive.emit import centre_on_bed                      # noqa: E402
 import math                                                 # noqa: E402
 
@@ -684,7 +684,14 @@ def main():
         st["points"] += len(c)
 
     head = retime(list(M.header), g, st, layer, hi[2] - lo[2])
-    open(a.out, "w").write("\n".join(head + g + M.footer))
+    text = "\n".join(head + g + M.footer)
+    # Our own gcode should play our own song. Ivy: *"when you send your gcode
+    # for cursive it does the normal song."* The header we learned off the
+    # reference Orca file carries Bambu's sound markers with it, so this is the
+    # same swap `a1_jukebox/orca_post.py` does. Silent no-op if the jukebox is
+    # down -- a print never breaks for the music.
+    text, song = jingle.apply(text)
+    open(a.out, "w").write(text)
     print(f"  layers        {st['layers']}   ({st['solid']} solid, "
           f"{st['sparse']} sparse @ {a.density})")
     print(f"  points        {st['points']}")
@@ -702,6 +709,8 @@ def main():
     print(f"  worst layer join {st['worst_layer']:.2f} mm")
     print(f"  bead width    {st['wmin']:.3f} .. {st['wmax']:.3f} mm "
           f"(nominal {w})")
+    print(f"  jingle        {song}" if song else
+          "  jingle        stock Bambu (jukebox unreachable)")
     print(f"\nwrote {a.out}")
 
 

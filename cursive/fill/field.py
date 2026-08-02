@@ -638,7 +638,7 @@ def bead_widths(curve, region, n, w, layer, pitch=0.08, wmin=None, wmax=None,
 
 
 def advance_widths(curve, w, layer, wmin=None, wmax=None, skip=None,
-                   nominal=None):
+                   nominal=None, slew=0.05):
     """Bead width from the ACTUAL gap to the neighbouring pass.
 
     Ivy, off the printed part: *"the outer walls still being too tall. you
@@ -697,5 +697,36 @@ def advance_widths(curve, w, layer, wmin=None, wmax=None, skip=None,
         if far.any():
             gaps[i] = d[i][far][0]
     W = np.clip(gaps + layer * (1.0 - math.pi / 4.0), wmin, wmax)
+
+    # WIDTH CHANGES GRADUALLY OR NOT AT ALL. Ivy, off the printed surface:
+    # *"we should make width variations have to be gradual. no sudden tapers.
+    # that's an almost pen lift and it reads badly."*
+    #
+    # She is describing the right thing. Measured on the emitted file before
+    # this existed: the width could step 0.128 mm between consecutive segments
+    # over a median segment of 0.487 mm -- 0.26 mm/mm, with a worst case of
+    # 0.40 mm/mm, and 1.5% of segments changing faster than 0.10 mm/mm. A step
+    # that size inside half a millimetre is a visible ledge in the surface;
+    # from the nozzle's side it is very nearly a stop and restart.
+    #
+    # So rate-limit dW/ds against arc length: forward pass then backward pass,
+    # each allowed to move the width by at most `slew` per millimetre
+    # travelled. Two passes are needed -- one direction alone leaves the
+    # violation on the other side of every peak.
+    #
+    # 0.05 mm/mm means a quarter-millimetre of width change is spread over
+    # 5 mm of bead, which is a taper the eye reads as a curve rather than a
+    # step. It sits well above the p95 of 0.039 that the fill legitimately
+    # uses, so it clips the steps without flattening the compensation.
+    if slew and slew > 0 and n > 2:
+        ds = np.linalg.norm(np.diff(c, axis=0), axis=1)
+        for _ in range(2):
+            for i in range(1, n):                      # forward
+                lim = slew * max(ds[i - 1], 1e-6)
+                W[i] = min(max(W[i], W[i - 1] - lim), W[i - 1] + lim)
+            for i in range(n - 2, -1, -1):             # backward
+                lim = slew * max(ds[i], 1e-6)
+                W[i] = min(max(W[i], W[i + 1] - lim), W[i + 1] + lim)
+
     # per-SEGMENT width: the mean of its endpoints
     return 0.5 * (W[:-1] + W[1:])
