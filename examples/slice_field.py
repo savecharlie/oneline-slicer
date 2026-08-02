@@ -332,6 +332,11 @@ def main():
     ap.add_argument("--density", type=float, default=0.15)
     ap.add_argument("--walls", type=int, default=3)
     ap.add_argument("--top", type=int, default=4)
+    #: Ivy: "Printing a layer is free and it's what we're doing until it's
+    #: smooth." A whole coin is nine minutes; layer 0 alone is under one. Every
+    #: first-layer question should be asked with this.
+    ap.add_argument("--layers", type=int, default=0,
+                    help="slice only the first N layers (0 = all)")
     ap.add_argument("--bottom", type=int, default=3)
     ap.add_argument("--skirt", type=int, default=2)
     ap.add_argument("--skirt-gap", type=float, default=2.0)
@@ -349,7 +354,7 @@ def main():
                     help="fan on layer 1 (adhesion)")
     ap.add_argument("--fan-bridge", type=int, default=255,
                     help="fan on the first solid layer over sparse infill")
-    ap.add_argument("--first-flow", type=float, default=1.14,
+    ap.add_argument("--first-flow", type=float, default=1.0,
                     help="flow multiplier on layer 1")
     ap.add_argument("--ref", default=REF)
     a = ap.parse_args()
@@ -367,6 +372,8 @@ def main():
     nl = int(np.ceil((hi[2] - lo[2]) / layer))
 
     regions = [P.layer_region(m, lo[2] + (i + 0.5) * layer) for i in range(nl)]
+    if a.layers:
+        regions = regions[:a.layers]
 
     g = [f"; cursive -- one bead, {nl} layers, density {a.density}"]
     st = dict(layers=0, solid=0, sparse=0, filament=0.0, points=0, travels=0,
@@ -507,10 +514,49 @@ def main():
         # layers against 0% on every sparse one, because `wmax` was clamping
         # sparse only. The layer stuck to the plate was the least protected.
         #
-        # Layer 0 ALONE, on purpose: the breathing is what closes gaps, so this
-        # buys surface and costs coverage. On the first layer adhesion is the
-        # whole job and coverage is not yet, so the trade is free here and is
-        # NOT free on layers 1 and 2. Measure those separately before touching.
+        # *** REVERSED, 15:20, AND THE MEASUREMENT THAT DID IT. ***
+        #
+        # Clamping layer 0 flat was WRONG, and the surface that works proves it.
+        # Ivy asked the question that settles it -- does the top's line vary as
+        # much as the bottom's? Measured on the same file:
+        #
+        #     BOTTOM layer 0     2 distinct widths   changes once in 2572 mm
+        #     TOP    layer 17   89 distinct widths   changes 236 times,
+        #                                            once every 9.8 mm, 0.593-0.770
+        #
+        # The top varies CONSTANTLY and comes out a mirror. The clamp turned the
+        # bottom into a step function and it scaled. Pass spacing on layer 0 is
+        # not constant either -- 0.532 to 0.576, a 0.044 mm spread -- so a fixed
+        # width over-fills wherever the spacing is tight and under-fills
+        # wherever it is loose. On a top surface the excess escapes downward
+        # into the layer below. On glass it has nowhere to go, so it stands up
+        # as a lens, and the deficit beside it is the valley. That is a scale.
+        #
+        # *** AND REVERSED AGAIN, 15:40, BY IVY'S EYE AND THE FILE. ***
+        #
+        # She watched the nozzle: *"I'm watching the bead get squish stretch
+        # over and over again."* Counted in the G-code, flow changes over 1%
+        # on layer 0:
+        #
+        #     ours, width tracking the gap   644 changes, one every 4.0 mm,
+        #                                    every 0.27 s, E/mm spread 11.6%
+        #     ours, one constant width         0 changes, spread 0.8%
+        #     ORCA's own first layer          54 changes, one every 153 mm,
+        #                                    every 10.2 s, spread 0.4%, ONE width
+        #
+        # Twelve times more often, across a range twenty-nine times wider. Every
+        # one of those is the extruder asked to change rate while melt pressure
+        # lags behind it, at about 4 Hz -- which is the rhythm she is watching.
+        #
+        # The top layer gets away with varying because it welds into plastic
+        # that absorbs the error. Layer 0 is cast against a mirror and every
+        # correction shows. So layer 0 gets ONE width, like Orca, and the
+        # variation lives where it is invisible.
+        #
+        # Honest limit: `coin_clamp0` already had 1 width and 0 flow changes and
+        # Ivy still called the scale "softer but very much still there". So this
+        # removes the 4 Hz modulation she can see and is not proven to remove
+        # the scale. Do not promise her it will.
         ws = F.advance_widths(c, w, layer, nominal=sp,
                               wmax=None if (is_solid and li > 0) else w)
         # A WALL IS ONE WIDTH. `advance_widths` sets every bead from the real

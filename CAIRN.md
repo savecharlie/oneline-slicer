@@ -202,6 +202,67 @@ solid before the skin; 1.5 leaves a 51%→100% jump right under it.
 5. No segment under `MIN_SEG` (0.02 mm) — degenerate moves read as crossings
    and starve the planner.
 
+## THE SLICER MUST MODEL ITS OWN BEAD. THIS IS THE ARCHITECTURE, NOT A BUG.
+
+**Ivy, Aug 2 2026, after a day of me fixing numbers that were already right:**
+*"it needs to know the size of the actual bead it makes and the plastic it
+leaves behind not hope they go where it wants. it needs to know from the
+beginning."*
+
+That is the whole diagnosis of this day, and every failure in it is the same
+failure. Cursive commands a width and assumes the plastic obeys. It does not.
+
+**The measurement that proves it.** Simulating the planner -- the velocity the
+nozzle ACTUALLY reaches, with acceleration and junction deviation, not the
+commanded feedrate:
+
+    file                       commanded   actual        below 90%   ripple
+    ours, width tracking gap     15.0      11.2 -> 15.0     90%       25%
+    ours, one constant width     15.0      11.2 -> 15.0     95%       25%
+    ORCA's own first layer       15.0      15.0 flat         1%        0%
+
+**The nozzle never holds speed.** It falls to 11.2 mm/s and climbs back to 15.0,
+for 90% of the layer. E is linear in DISTANCE, so when the carriage slows the
+volumetric rate falls with it -- but the pressure in the melt does not, so it
+over-extrudes. Squish. Then it accelerates and the pressure has not caught up.
+Stretch. Ivy, watching the nozzle: *"I'm watching the bead get squish stretch
+over and over again"*, and then, correcting me again: **"the squish stretch IS
+the scale."** She is right. The fish scale is not a geometric artefact. It is a
+25% velocity ripple, frozen.
+
+The cause is our own geometry: the spiral is polygonised into ~0.5 mm segments
+with a direction change at every one, and junction deviation caps speed at every
+corner, so the planner never gets a run long enough to reach 15 mm/s. Orca's
+first layer is long smooth runs and simply goes.
+
+**Why this is architecture and not a knob.** Everything tried on Aug 2 failed
+because it reasoned about COMMANDED geometry while the defect lives in what the
+machine physically does:
+
+  * clamp layer 0 flat -- still scaled
+  * weld it wider, 11% -> 22% overlap -- still scaled
+  * let the width track the gap like the top -- still scaled
+  * ease the blend off the walls -- worked, and broke zero crossings
+  * offset-like field -- measured worse
+  * one width, 644 flow changes -> 8 -- IDENTICAL velocity ripple, changes nothing
+
+Six attempts, one root cause, none of them touching it. The simulator
+(`sim_surface.py`) even predicted a flat 21-micron surface for a layer that
+came out scaled, because it modelled commanded width and spacing and had no
+idea the carriage was oscillating 25%.
+
+**So the slicer needs a deposition model in the loop from the start:** at every
+point, the achievable velocity (the planner is already written -- `motion.py`,
+and `thermal_map.py` uses it), the flow that actually results including pressure
+lag, and therefore the real bead footprint -- and it should ROUTE and EXTRUDE
+against that, not against a nominal width. Then "where is the plastic" is a
+thing the slicer knows rather than hopes.
+
+Concrete first step, untried: plan the path so the planner can hold speed --
+longer segments and far higher arc coverage on the first layer (45% of layer 0's
+length is G2/G3 today; the other 55% is short chords, and those are what kill
+it). Then re-simulate the velocity and only then touch flow.
+
 ## Open problems
 
 **Wavy walls, one side only.** Measured: the outer wall deviates 0.001–0.003 mm
