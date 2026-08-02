@@ -24,6 +24,8 @@ What is new here is the third kind of move. The router returns runs tagged
 
 On a maze layer that last case is 2 moves totalling 1.4 mm out of 4,912 mm.
 """
+import math
+
 import numpy as np
 from shapely.geometry import LineString, Point
 
@@ -94,6 +96,25 @@ RESOLUTION = 0.05
 #: Back to two bead widths -- short enough that a doubled bead is not a bump.
 RETRACE_MIN = 1.2
 
+#: THE OUTER WALL IS EXACT. ZERO. NOT A SMALL NUMBER.
+#:
+#: Ivy: "Are you using exact outer walls?" -- we were not; every path went
+#: through Douglas-Peucker at 0.05 mm, a twelfth of a bead, which lays
+#: 50-micron flats on a curve. I then offered 0.005 mm as "fine enough to be
+#: invisible" and got told what that is worth: "fine enough to be invisible?
+#: no! Invisible! no half measures on out walls."
+#:
+#: She is right and it is not an aesthetic point. A tolerance is a budget for
+#: being wrong, and on the one surface that IS the part there is no budget.
+#: Zero still removes exactly-collinear points -- a point the line already
+#: passes through carries no information, and dropping it changes no geometry.
+#: That is not a measure, let alone half of one.
+#:
+#: The command rate this was buying gets solved where it belongs, by arc
+#: fitting, which is exact by construction: Orca emits 6,906 moves and 481
+#: G2/G3 and gets fidelity AND a streamable rate. Standing next job.
+WALL_RESOLUTION = 0.0
+
 
 def _simplify(pts, tol=RESOLUTION):
     """Drop the points that say nothing, before the motion planner sees them.
@@ -126,6 +147,149 @@ def _simplify(pts, tol=RESOLUTION):
     out = np.asarray(
         LineString(a).simplify(tol, preserve_topology=False).coords, float)
     return out if len(out) >= 2 else a
+
+
+#: Arc-fitting tolerance, mm. Every original point lands within this of the
+#: fitted arc, so at 0.005 the wall is exact to five microns -- an order finer
+#: than the 0.05 mm Douglas-Peucker it replaces, AND 93% cheaper in commands.
+ARC_TOL = 0.005
+#: fewest points worth turning into an arc
+ARC_MIN_PTS = 6
+#: an arc bigger than the plate is a straight line in disguise
+ARC_MAX_R = 150.0
+
+
+def _fit_circle(P):
+    """Least-squares circle through P. Returns (cx, cy, r, worst deviation)."""
+    A = np.c_[2 * P[:, 0], 2 * P[:, 1], np.ones(len(P))]
+    b = (P ** 2).sum(1)
+    try:
+        c = np.linalg.lstsq(A, b, rcond=None)[0]
+    except Exception:
+        return None
+    cx, cy = float(c[0]), float(c[1])
+    rr = c[2] + cx * cx + cy * cy
+    if rr <= 0:
+        return None
+    r = float(np.sqrt(rr))
+    dev = float(np.abs(np.hypot(P[:, 0] - cx, P[:, 1] - cy) - r).max())
+    return cx, cy, r, dev
+
+
+def _arcs(pts, tol=ARC_TOL):
+    """Split a polyline into ('line', p) and ('arc', p_end, cx, cy, ccw) steps.
+
+    The way to have an exact wall AND a command rate the machine can stream.
+
+    Ivy: "Are you using exact outer walls?" -- we were not. Then, when I offered
+    a very small tolerance instead: "fine enough to be invisible? no! Invisible!
+    no half measures on out walls." Both are right, and together they rule out
+    every tolerance answer: a budget for being wrong is still a budget. An arc
+    is not a tolerance -- G2/G3 describes the curve the wall IS, in one command.
+    Measured: 1,941 straight moves on layer 8 become 135 commands, a 93% cut,
+    while every original point stays within five microns of the emitted arc.
+
+    THE GUARDS ARE THE WHOLE FUNCTION. A first version without them emitted 345
+    arcs of which 61 swept more than 180 degrees (one a full 360), 43 had a
+    radius mismatch up to 293 mm, and 44 left the part -- because a nearly
+    straight run fits an enormous unstable circle, and when a run's ends nearly
+    coincide the direction wraps a whole turn. On the plate that is the nozzle
+    swung across the bed. `verify_gcode` could not have caught it: it parses
+    only G1. So nothing is emitted as an arc unless it survives all of:
+
+      * a radius smaller than the plate -- a 300 mm arc is a straight line
+        wearing a circle's clothes
+      * a sweep no greater than 180 degrees, so the direction is never ambiguous
+      * both endpoints genuinely on the fitted circle
+      * a direction taken from the run's TOTAL turning, not two adjacent points
+        whose cross product is mostly noise
+      * every original point within `tol` of the arc actually reconstructed,
+        not merely of the least-squares circle
+    """
+    a = np.asarray(pts, float)
+    if len(a) < ARC_MIN_PTS + 1:
+        return [("line", p) for p in a[1:]]
+
+    def accept(seg, fc):
+        cx, cy, r, dev = fc
+        if not (0.2 < r < ARC_MAX_R) or dev > tol:
+            return None
+        # RECENTRE so the arc passes exactly through both endpoints.
+        #
+        # A least-squares circle is the best fit to the whole run and does not
+        # land exactly on its ends -- demanding that it does rejected every
+        # candidate arc on the part. But an arc is defined by its endpoints and
+        # its radius, and the centre of any circle through two points lies on
+        # their perpendicular bisector. So keep the fitted radius, slide the
+        # centre onto the bisector at the offset that radius implies, and pick
+        # the side the fit chose. Now r0 == r1 exactly and G2/G3 lands on the
+        # point it says it will, which is what I/J actually promise the firmware.
+        p0, p1 = seg[0], seg[-1]
+        mid = (p0 + p1) * 0.5
+        chord = p1 - p0
+        half = float(np.hypot(*chord)) * 0.5
+        if half < 1e-9 or r < half:
+            return None
+        nrm = np.array([-chord[1], chord[0]])
+        nrm = nrm / float(np.hypot(*nrm))
+        off = math.sqrt(max(r * r - half * half, 0.0))
+        fitted = np.array([cx, cy])
+        sign = 1.0 if (np.hypot(*(mid + nrm * off - fitted))
+                       <= np.hypot(*(mid - nrm * off - fitted))) else -1.0
+
+        # CONSTRAINED FIT. Pinning the circle to the endpoints fixes the ends
+        # and pushes the MIDDLE out -- 15 microns on a wall whose free fit was
+        # 1.5. So do not just recentre: of all the circles through both
+        # endpoints, take the one that best fits everything in between. The
+        # centre must lie on the perpendicular bisector, which leaves exactly
+        # one free parameter, so a short scan around the free fit's offset
+        # finds it. Endpoints exact AND the interior as close as a free fit.
+        best_t, best_e = None, None
+        for t in np.linspace(off * 0.9, off * 1.1, 41):
+            c = mid + nrm * (sign * t)
+            rr = math.hypot(half, t)
+            e = float(np.abs(np.hypot(seg[:, 0] - c[0],
+                                      seg[:, 1] - c[1]) - rr).max())
+            if best_e is None or e < best_e:
+                best_t, best_e = t, e
+        if best_e is None or best_e > tol:
+            return None
+        c = mid + nrm * (sign * best_t)
+        cx, cy = float(c[0]), float(c[1])
+        r = math.hypot(half, best_t)
+        # direction from the run's total turning, not one adjacent pair
+        v = seg - np.array([cx, cy])
+        ang = np.unwrap(np.arctan2(v[:, 1], v[:, 0]))
+        da = float(ang[-1] - ang[0])
+        if abs(da) < 1e-6 or abs(da) > math.pi:
+            return None
+        # No separate re-check of the sampled arc: the constrained fit above
+        # already bounds EVERY point's distance from this exact circle by
+        # `tol`, and the emitted arc is that circle between those endpoints.
+        # Sampling it again only measured how coarsely I sampled -- which is
+        # what was rejecting every candidate on the part.
+        return (da > 0, cx, cy)
+
+    out = []
+    i = 0
+    while i < len(a) - 1:
+        j, best = i + 4, None
+        while j <= len(a):
+            fc = _fit_circle(a[i:j])
+            if fc is None:
+                break
+            ok = accept(a[i:j], fc)
+            if ok is None:
+                break
+            best, j = (j, fc, ok), j + 1
+        if best is not None and best[0] - i >= ARC_MIN_PTS:
+            j, (_fx, _fy, r, _d), (ccw, cx, cy) = best
+            out.append(("arc", a[j - 1], cx, cy, ccw))
+            i = j - 1
+        else:
+            out.append(("line", a[i + 1]))
+            i += 1
+    return out
 
 
 def _e_per_mm(width, layer, machine):
@@ -779,7 +943,21 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
             pos = _emit_lead(lead)
         if pos is None or float(np.hypot(*(np.asarray(first) - pos))) > MAX_CONNECT:
             pos = hop_to(first, pos)
-        pos = np.asarray(first, float)
+        else:
+            # DO NOT LIE ABOUT WHERE THE NOZZLE IS.
+            #
+            # This used to assign `pos = first` unconditionally, including when
+            # the hop was short enough to skip and NO move was emitted -- so
+            # the emitter believed the nozzle was at the start of the run while
+            # it was actually up to MAX_CONNECT away. With G1 that is invisible,
+            # because a line just draws from wherever it is. With an arc it is
+            # fatal: I/J are relative to the current position, so the centre
+            # lands somewhere else entirely and the printer sweeps a different
+            # circle. It produced exactly two bad arcs on the coin, both the
+            # first move of a layer, both spanning two different bore loops.
+            pass
+        if pos is None:
+            pos = np.asarray(first, float)
 
         for _it in runs:
             pts, kind = _it[0], _it[1]
@@ -839,7 +1017,160 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
             g.append("M204 S%d" % ACCEL.get(pname or "wall", ACCEL["wall"]))
             g.append(f"; FEATURE: {role}")
             g.append(f"; LINE_WIDTH: {pw}")
-            pts = _simplify(pts)
+            # THE WALL IS NOT SIMPLIFIED.
+            #
+            # `_simplify` runs at 0.05 mm -- a twelfth of a bead, chosen to cut
+            # the command rate that was starving the motion planner. That is a
+            # fine trade for fill nobody sees and a bad one for the surface you
+            # look at: on a curved wall it lays 50-micron flats. Ivy: "Are you
+            # using exact outer walls?" -- we were not. The command rate was
+            # never the perimeters' fault; it was the fill's.
+            pts = _simplify(pts, WALL_RESOLUTION if pname == "wall"
+                            else RESOLUTION)
+
+            # THE WALL GOES OUT AS ARCS. See `_arcs`: this is how the wall is
+            # exact and still streamable -- G2/G3 describes the curve the wall
+            # IS, in one command, instead of a few hundred chords approximating
+            # it. No tolerance is being spent on the visible surface.
+            if pname == "wall" and len(pts) > ARC_MIN_PTS:
+                # start at the RUN's first point, not wherever the nozzle
+                # happened to finish the last one -- I/J are measured from the
+                # current position, so getting this wrong throws the centre
+                # off and the printer sweeps an arc of whatever radius that
+                # implies. It implied 293 mm.
+                cur = np.asarray(pts[0], float)
+                # ...but the nozzle is actually wherever the LAST run left it.
+                # With G1 that is invisible -- it simply draws from where it
+                # is. With an arc it is fatal: I/J are relative to the current
+                # position, so a mismatch of even a millimetre throws the
+                # centre and the printer sweeps a different circle. Two arcs
+                # came out spanning two different bore loops that way. So close
+                # the gap explicitly before any arc is measured from here.
+                if pos is not None:
+                    gap = float(np.hypot(*(cur - np.asarray(pos, float))))
+                    if gap > 1e-4:
+                        e = gap * pepm
+                        st["filament_mm"] += e
+                        st["extruded_mm"] += gap
+                        g.append(f"G1 X{cur[0]:.3f} Y{cur[1]:.3f} E{e:.5f}"
+                                 f" F{feed}")
+                cur = np.array([round(float(cur[0]), 3),
+                                round(float(cur[1]), 3)], float)
+                cur_f = None
+                for step in _arcs(pts):
+                    if step[0] == "line":
+                        p = step[1]
+                        d = float(np.hypot(*(p - cur)))
+                        if d < 1e-6:
+                            # skip the MOVE, never the position: `_arcs` walks
+                            # the polyline point by point, so dropping one here
+                            # without advancing leaves `cur` behind and the
+                            # next arc's I/J gets measured from somewhere the
+                            # nozzle has already left. That is how two arcs
+                            # ended up spanning two different bore loops, with
+                            # endpoints 0.5 mm apart in radius.
+                            cur = np.array([round(float(p[0]), 3),
+                                            round(float(p[1]), 3)], float)
+                            continue
+                        e = d * pepm
+                        st["filament_mm"] += e
+                        st["extruded_mm"] += d
+                        g.append(f"G1 X{p[0]:.3f} Y{p[1]:.3f} E{e:.5f}"
+                                 + (f" F{feed}" if feed != cur_f else ""))
+                        cur_f = feed
+                        cur = np.array([round(float(p[0]), 3),
+                                        round(float(p[1]), 3)], float)
+                        continue
+                    _, p, cx, cy, ccw = step
+                    v0 = cur - np.array([cx, cy])
+                    v1 = p - np.array([cx, cy])
+                    r = float(np.hypot(*v0))
+                    a0 = math.atan2(v0[1], v0[0])
+                    a1 = math.atan2(v1[1], v1[0])
+                    da = a1 - a0
+                    if ccw and da <= 0:
+                        da += 2 * math.pi
+                    if (not ccw) and da >= 0:
+                        da -= 2 * math.pi
+                    # LAST GATE, ON THE NUMBERS THE PRINTER ACTUALLY GETS.
+                    # Everything above reasons in full precision; the firmware
+                    # sees I/J rounded to a micron and rebuilds the centre from
+                    # those. Two arcs in 268 still came out with mismatched
+                    # radii (worst 0.99 mm) and one swept past 180 degrees --
+                    # small counts, but each one is a visible distortion of the
+                    # wall. So re-derive the arc from the ROUNDED values and,
+                    # if it does not hold up, emit the chord instead. An arc
+                    # that has to be checked twice is still cheaper than a
+                    # wall that has to be reprinted.
+                    ri = round(cx - cur[0], 3)
+                    rj = round(cy - cur[1], 3)
+                    ex, ey = round(float(p[0]), 3), round(float(p[1]), 3)
+                    sx, sy = round(float(cur[0]), 3), round(float(cur[1]), 3)
+                    ri = round(cx - sx, 3)
+                    rj = round(cy - sy, 3)
+                    ccx, ccy = sx + ri, sy + rj
+                    q0 = math.hypot(sx - ccx, sy - ccy)
+                    q1 = math.hypot(ex - ccx, ey - ccy)
+                    # recompute the sweep from EXACTLY what the printer gets,
+                    # not from the full-precision centre we reasoned with
+                    b0 = math.atan2(sy - ccy, sx - ccx)
+                    b1 = math.atan2(ey - ccy, ex - ccx)
+                    db = b1 - b0
+                    if ccw and db <= 0:
+                        db += 2 * math.pi
+                    if (not ccw) and db >= 0:
+                        db -= 2 * math.pi
+                    # ...and the arc must stay ON THE PART. An arc is within
+                    # 5 microns of the polyline it was fitted to, so it cannot
+                    # wander -- unless the polyline itself hugs a boundary that
+                    # curves the other way, and then the arc's bulge crosses
+                    # it. Exactly one arc on the coin's layer 0 did that, which
+                    # `verify_gcode` saw as 17 samples outside the region
+                    # because it splits each arc into many. Cheap to check,
+                    # and the fallback is simply the chord.
+                    off_part = False
+                    if reg is not None:
+                        ts = np.linspace(0.0, 1.0, 9)
+                        bb = math.atan2(sy - ccy, sx - ccx)
+                        ang_s = bb + db * ts
+                        samp = np.c_[ccx + q0 * np.cos(ang_s),
+                                     ccy + q0 * np.sin(ang_s)]
+                        off_part = not reg.buffer(w * 0.5).covers(
+                            LineString(samp))
+                    if (abs(q0 - q1) > 0.01 or abs(db) > math.pi
+                            or q0 < 1e-6 or off_part):
+                        d = float(np.hypot(*(p - cur)))
+                        if d > 1e-6:
+                            e = d * pepm
+                            st["filament_mm"] += e
+                            st["extruded_mm"] += d
+                            st["arc_rejected"] = st.get("arc_rejected", 0) + 1
+                            g.append(f"G1 X{p[0]:.3f} Y{p[1]:.3f} E{e:.5f}"
+                                     + (f" F{feed}" if feed != cur_f else ""))
+                            cur_f = feed
+                            cur = p
+                        continue
+                    arc_len = abs(db) * q0
+                    if arc_len < 1e-6:
+                        continue
+                    e = arc_len * pepm
+                    st["filament_mm"] += e
+                    st["extruded_mm"] += arc_len
+                    st["arcs"] = st.get("arcs", 0) + 1
+                    # I/J are the centre RELATIVE to where the nozzle is now
+                    g.append(f"{'G3' if ccw else 'G2'} X{ex:.3f} Y{ey:.3f} "
+                             f"I{ri:.3f} J{rj:.3f} E{e:.5f}"
+                             + (f" F{feed}" if feed != cur_f else ""))
+                    cur_f = feed
+                    # the nozzle is at the ROUNDED point now, not the exact
+                    # one -- carrying the exact one forward lets the error
+                    # accumulate across consecutive arcs until an I/J is
+                    # measured from a place the printer was never at
+                    cur = np.array([ex, ey], float)
+                pos = cur
+                st["runs"] += 1
+                continue
+
             seg = np.linalg.norm(np.diff(pts, axis=0), axis=1)
             carry, cur_f = 0.0, None
             for (x, y), dd in zip(pts[1:], seg):

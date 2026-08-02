@@ -58,11 +58,21 @@ def parse(path):
             wipe += 1
         elif l.startswith("; WIPE_END"):
             wipe -= 1
-        if not l.startswith("G1 "):
+        # G2/G3 are extruding ARCS -- the outer wall goes out that way now, so
+        # a G1-only parser silently stops checking the entire visible surface:
+        # no length, no filament, no outside-the-region test. An acceptance
+        # test that cannot see the walls is worse than none.
+        if not l.startswith(("G1 ", "G2 ", "G3 ")):
             continue
         mz = re.search(r"Z([-\d.]+)", l)
         if mz:
             z = float(mz.group(1))
+        arc = None
+        if l.startswith(("G2 ", "G3 ")):
+            mi, mj = re.search(r"I([-\d.]+)", l), re.search(r"J([-\d.]+)", l)
+            if mi and mj and x is not None:
+                arc = (x + float(mi.group(1)), y + float(mj.group(1)),
+                       l.startswith("G3 "))
         px, py = x, y
         mx, my = re.search(r"X([-\d.]+)", l), re.search(r"Y([-\d.]+)", l)
         if mx:
@@ -73,14 +83,53 @@ def parse(path):
         if me and float(me.group(1)) > 0 and (mx or my) and px is not None:
             e_total += float(me.group(1))
             if cur is not None:
+                # An arc is not its chord. Sampling it into short segments gets
+                # both things right at once: the LENGTH used for the filament
+                # reconciliation becomes the real arc length, and the
+                # outside-the-region test follows the bulge instead of cutting
+                # across it -- which is exactly where a wrong arc would show.
+                pieces = [((px, py), (x, y))]
+                if arc is not None:
+                    acx, acy, accw = arc
+                    r = np.hypot(px - acx, py - acy)
+                    a0 = np.arctan2(py - acy, px - acx)
+                    a1 = np.arctan2(y - acy, x - acx)
+                    da = a1 - a0
+                    if accw and da <= 0:
+                        da += 2 * np.pi
+                    if (not accw) and da >= 0:
+                        da -= 2 * np.pi
+                    n = max(int(abs(da) * r / 0.4) + 1, 2)
+                    ts = a0 + da * np.linspace(0, 1, n + 1)
+                    pp = np.c_[acx + r * np.cos(ts), acy + r * np.sin(ts)]
+                    pieces = [(tuple(pp[k]), tuple(pp[k + 1]))
+                              for k in range(len(pp) - 1)]
                 # a Skirt is OUTSIDE the part by definition, like a brim; it must
                 # not be counted as extrusion over air
-                cur.append(((px, py), (x, y), z, f_now == "Skirt"))
+                for aa, bb in pieces:
+                    cur.append((aa, bb, z, f_now == "Skirt"))
             # Ironing runs at a tenth of the flow over a tenth of the spacing,
             # so counting its moves at full width and layer height overstates
             # the expected filament by a mile -- it reported -25.66% on a file
             # that was correct. Track its path length separately.
+            # An arc's path is its ARC LENGTH, not the straight line between
+            # its ends. Measuring the chord under-counts the path, which makes
+            # perfectly correct extrusion look like over-extrusion -- it
+            # reported +4.81% on a file whose arcs were laying exactly
+            # 0.061594 mm of filament per mm, the hand-computed value for a
+            # 0.6 bead at 0.28. The gcode was right and the ruler was short.
             d = float(np.hypot(x - px, y - py))
+            if arc is not None:
+                acx, acy, accw = arc
+                rr = float(np.hypot(px - acx, py - acy))
+                b0 = np.arctan2(py - acy, px - acx)
+                b1 = np.arctan2(y - acy, x - acx)
+                dd = b1 - b0
+                if accw and dd <= 0:
+                    dd += 2 * np.pi
+                if (not accw) and dd >= 0:
+                    dd -= 2 * np.pi
+                d = abs(dd) * rr
             if f_now == "Internal Bridge":
                 # bridges run at 110% flow -- more mass so they hold their own
                 # weight across the gap

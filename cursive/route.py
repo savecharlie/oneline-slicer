@@ -305,7 +305,7 @@ def _closest_between(G, compA, compB):
     return best
 
 
-def connect_components(G, legal=None, limit=float("inf")):
+def connect_components(G, legal=None, limit=float("inf"), w_touch=0.30):
     """Prim's over components: cheapest legal hop until the graph is connected.
 
     `legal(a, b)` says whether we may extrude from a to b (short, and over
@@ -362,6 +362,39 @@ def connect_components(G, legal=None, limit=float("inf")):
                 else:
                     nb = _key(tuple(pb))
                 if na in G and nb in G:
+                    # TOUCHING IS NOT BRIDGING.
+                    #
+                    # This file already knows the answer and says so a few
+                    # lines down: "A join between genuinely disjoint pieces is
+                    # a bridge, and an Euler walk crosses a bridge twice; that
+                    # is a theorem, so the only real cure is to have no bridge,
+                    # i.e. let the infill touch the walls."
+                    #
+                    # A connector EDGE is a bridge, so every one of them costs
+                    # two odd nodes and the parity fix pays for them with a
+                    # duplicated path -- which comes out as a retrace, i.e. the
+                    # bead stopping. Traced on the coin: 6 wall loops plus the
+                    # skin is 7 components, 6 connectors, 8-12 odd nodes on
+                    # every layer, 4-5 duplicated edges each.
+                    #
+                    # When the two components already come within a bead of one
+                    # another there is no gap to bridge -- they are touching,
+                    # and the honest thing is to MERGE the two split points
+                    # into one node. Contracting instead of connecting leaves
+                    # every degree even, so there is nothing for `fix_parity`
+                    # to buy and no retrace to emit.
+                    if d2 <= w_touch:
+                        if na != nb:
+                            import networkx as nx
+                            nx.relabel_nodes(G, {nb: na}, copy=False)
+                            if G.has_edge(na, na):
+                                for k in list(G[na][na]):
+                                    if G[na][na][k].get("length", 0.0) < 1e-6:
+                                        G.remove_edge(na, na, k)
+                        comps[0] |= comps[i]
+                        comps.pop(i)
+                        added += 1
+                        continue
                     d, a, b = d2, na, nb
                     chosen = True
 
