@@ -65,7 +65,9 @@ python3 examples/slice_field.py <part.stl> -o out.gcode --density 0.15
 python3 examples/verify_emitted.py out.gcode          # crossings + support
 python3 examples/verify_gcode.py out.gcode part.stl 0.28 0.6 0
 python3 examples/continuity.py out.gcode
-python3 examples/wall_complete.py                     # wall completeness
+python3 examples/wall_from_gcode.py out.gcode part.stl # wall completeness
+python3 examples/join_map.py out.gcode                # where every join lands
+# NOT wall_complete.py -- it ignores its argument. See INSTRUMENTS LIE.
 python3 examples/noodle.py out.gcode                  # 3D viewer -> Downloads
 ```
 

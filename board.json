@@ -1,16 +1,25 @@
 {
-  "updated": "2026-08-02T13:19:00-07:00",
+  "updated": "2026-08-02T13:31:00-07:00",
   "iris_slot": {
     "id": "clamp-first-layer",
     "note": "clamped layer 0 to 0.600 mm and sent it — coin_clamp0 printing on tray 3, started 1:19pm, ~9 min"
   },
   "changed": [
-    "layer 0 clamped: widest bead 0.848 → 0.600 mm, 0% of the layer over 0.62. layer 1 untouched, so it's one variable.",
-    "printing now — coin_clamp0, tray 3, started 1:19pm",
-    "TWO INVARIANTS ARE BROKEN and were never re-measured: outer wall is 99.53% with a 0.60 mm break on layer 17 (claimed 100.00% every layer), sparse support worst layer 51.6% (claimed 100%)",
-    "not a regression — the older coin_g2.0 has the identical wall break. the table was just stale."
+    "the wall was never broken — I retract that. wall_complete.py ignores the file you give it and re-runs a DIFFERENT pipeline, so both my 'measurements' were the same computation.",
+    "real number, off the emitted file: outer wall 100.00%, 0.00 mm break, all 18 layers. invariant holds.",
+    "still real: sparse support worst layer 51.6%, and worst layer join 0.645 mm.",
+    "layer 0 clamped: widest bead 0.848 → 0.600 mm. printing now on tray 3, started 1:19pm."
   ],
   "cards": [
+    {
+      "id": "verifier-audit",
+      "verb": "Audit every verifier for whether it reads argv",
+      "where": "examples/*.py",
+      "band": "live",
+      "why": "wall_complete.py takes a G-code path and silently ignores it, regenerating a stroke from coin_hcycle instead. It cost a false 'two invariants are broken' report on Aug 2. Any other script with a hardcoded STL/REF is the same trap, and a verifier that ignores its argument is the worst kind because every run looks like a measurement of what you handed it.",
+      "careful": "Confirmed clean so far: verify_emitted.py, continuity.py, join_map.py, wall_from_gcode.py. Unchecked: verify_gcode.py, noodle.py, wall_complete.py (known bad — either fix it to take argv or delete it).",
+      "done_when": "every script in examples/ either opens sys.argv[1] or refuses to take a path at all"
+    },
     {
       "id": "seam-irrational",
       "verb": "Seam: measured, and both theories are dead",
@@ -21,21 +30,12 @@
       "done_when": "left alone until a part is tall enough for the walk to wrap"
     },
     {
-      "id": "wall-break",
-      "verb": "Close the 0.60 mm break in the outer wall",
-      "where": "examples/wall_complete.py — layer 17",
-      "band": "live",
-      "why": "Invariant 2 says the outer wall is 100.00% complete with zero break on every layer. Measured Aug 2: 99.53% with a 0.60 mm break on layer 17, and 99.96% / 0.05 mm on layer 12. A full bead width of missing wall on the top layer is a hole you can see.",
-      "careful": "Not a fresh regression — coin_g2.0 has the identical break, so it predates today and was simply never re-measured. Do not go looking for what changed recently; nothing did.",
-      "done_when": "wall_complete reports 100.00% and 0.00 mm on every layer again"
-    },
-    {
       "id": "sparse-support",
       "verb": "Find out why sparse support is 51.6%",
       "where": "examples/verify_emitted.py — L11–L12",
       "band": "live",
       "why": "The cairn claims sparse layer support is 100% thanks to backtracking. Measured worst layer: 51.6%. Solid layers are genuinely 100%; the sparse ones are not. Either backtracking is not landing where it is supposed to on sparse layers, or the claim was only ever true at a different density.",
-      "careful": "Also pre-existing, identical in coin_g2.0.",
+      "careful": "verify_emitted.py DOES read its argument, so unlike the wall number this one is real. Check any other verifier the same way before believing it — wall_complete.py does not.",
       "done_when": "either the number comes back up or the cairn says what it really is and why"
     },
     {
