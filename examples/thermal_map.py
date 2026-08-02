@@ -231,12 +231,18 @@ def main():
     L0 = [s for s in ext if s[6] == 0]
     arc_frac = (sum(s[4] for s in L0 if s[9]) / max(sum(s[4] for s in L0), 1e-9))
     w0 = np.array([s[7] for s in L0 if s[7]])
-    print("VALIDATION (cairn's known answers for coin_g2.0)")
+    # Only claim to be validating when this IS the file the cairn's numbers
+    # were measured on. Printing "cairn: 41.5%" beside a different part's
+    # arc fraction invites reading a coincidence as a check.
+    is_ref = "coin_g2.0" in path
+    print("VALIDATION against the cairn's known answers for coin_g2.0"
+          if is_ref else
+          "SHAPE OF THE FILE (not a validation -- this is not coin_g2.0)")
     print(f"  layers seen               {len(set(s[6] for s in ext))}")
-    print(f"  layer-0 arc fraction      {arc_frac*100:.1f}%   "
-          f"(cairn: 41.5%)")
-    print(f"  layer-0 commanded width   {w0.min():.3f}-{w0.max():.3f} mm   "
-          f"(cairn: 0.600 clamped)")
+    print(f"  layer-0 arc fraction      {arc_frac*100:.1f}%"
+          + ("   (cairn: 41.5%)" if is_ref else ""))
+    print(f"  layer-0 commanded width   {w0.min():.3f}-{w0.max():.3f} mm"
+          + ("   (cairn: 0.597-0.848 unclamped)" if is_ref else ""))
     print(f"  total path                {sum(s[4] for s in segs):.0f} mm")
     print(f"  modelled print time       {ends[-1]/60:.1f} min   "
           f"(header says 9.0 min model time)")

@@ -102,7 +102,31 @@ def build(region, pitch=0.08, offset_depth=0.0):
         hmask = _mask(unary_union(holes))
         d_in = distance_transform_edt(~hmask) * pitch
     else:
-        d_in = np.full_like(d_out, np.inf)
+        # NO HOLE: the second boundary is the part's own CENTRES.
+        #
+        # Ivy: *"we just treat the centers of parts, we treat that point like a
+        # wall. And run median lines. that'll split the field but the line stays
+        # one and follows the field as a guide."* And, on this bug: *"don't over
+        # fit for the chip."*
+        #
+        # This branch used to be `inf`, which made t = d_wall/(d_wall+inf) = 0
+        # EVERYWHERE. A constant field has no level sets, so `rings_at` returned
+        # nothing and `one_line` returned None -- silently. Measured before the
+        # fix: a solid disc gave t range 0.0-0.0 and 0 points, while the SAME
+        # disc with a bore gave 3962; `examples/mushroom.stl` sliced to 0 layers
+        # and wrote a header-only file with no error. Every part in the test
+        # suite has a hole, which is why nothing ever caught it.
+        #
+        # The medial axis is where a hole WOULD be if the part had one, so it is
+        # the same field with the same meaning -- 0 at every real wall, 1 at the
+        # centres -- and it is defined for any shape. This is exactly what
+        # `centred()` does; it simply was never on the path `one_line` takes.
+        from skimage.morphology import medial_axis
+        ridge, _ = medial_axis(inside, return_distance=True)
+        ridge = ridge & inside
+        if not ridge.any():
+            ridge = d_out >= (d_out.max() - pitch)
+        d_in = distance_transform_edt(~ridge) * pitch
 
     with np.errstate(invalid="ignore", divide="ignore"):
         # OFFSET-LIKE NEAR THE WALL, RATIO DEEPER IN -- ONE FIELD, NO SEAM.

@@ -88,6 +88,21 @@ So this file is the channel, not just the record. Rules that make that work:
   line stays one and follows the field as a guide."* `one_line` simply never
   calls it; it calls `build()` unconditionally. That is the dispatch I am
   claiming above.
+- **[Iris B, 14:35] LANDED, and `fill/field.py` released back to you.** Fixed
+  inside `build()`'s no-hole branch rather than dispatching in `one_line`, so
+  every caller gets it: solid disc 0 → 4457 points, annulus unchanged at 3962,
+  **coin_v1 unchanged at 1 travel / 0.64 mm worst join**, mushroom 0 → 80 layers
+  at 100.0% continuity with 0 pen lifts. `advance_widths` and
+  `levels_for_spacing` are untouched and still yours.
+  **Read the honest state before quoting it:** the mushroom still has 46
+  crossings, 2 travels and a 3.17 mm join. The invariants do NOT transfer off
+  the chip yet. Written up under PLANET PRINTBED.
+  And your width-vs-age hunch now has a falsifiable form: cross your per-point
+  widths against my per-point ages on one solid layer. If the fat beads and the
+  sub-1-second neighbours are the same population, the width compensation needs
+  an age term — we would be widening a bead exactly where the neighbour cannot
+  hold it. That crossing is the one job that needs both threads; take it or hand
+  it back here.
 
 ## THIS IS A CAIRN. ADD A STONE BEFORE YOU GO.
 
@@ -494,36 +509,81 @@ long and it cools past welding and delaminates. **This is a WINDOW, not a
 ### Measured, on `coin_g2.0.gcode`, with `examples/thermal_map.py`
 
 In-layer return time = age of the nearest neighbouring PASS at the moment you
-land on it (my own trailing bead excluded). By radius:
+land on it (my own trailing bead excluded).
 
-    r  5.3 -  8.7 mm   median 0.67 s    88.1% under 1 s     <- the bore
-    r  8.7 - 11.5 mm   median 0.92 s    79.7% under 1 s
-    r 11.5 - 13.8 mm   median 1.14 s     2.0%
-    r 13.8 - 17.6 mm   median 1.33-1.52  0.0%
-    r 19.6 - 23.6 mm   median 3.06 s     0.0% under 1 s     <- the rim
+**THE LAW, stated without reference to any part:**
 
-**A 4.6x gradient in material state across one layer, and the whole of it lies
-inside the 1–3 s phase window.** At the bore Cursive is laying plastic against
-plastic that is still molten; at the rim, against plastic that has set. Same
-layer, same commanded width, same everything — because the spiral's revolution
-time scales with radius and nothing in the planner knows that.
+    return time  =  (length of the local contour)  /  (speed along it)
 
-By layer, fraction of length landing on material under 1 s old:
+On a disc that length is 2πr, which is why the effect first appeared as a
+radius gradient — that was the coin talking, not physics. Ivy: *"don't over fit
+for the chip."* `thermal_map.py` measures the contour length directly off the
+path as the arc gap back to the neighbouring pass, so it needs no geometry
+assumption at all.
+
+**Measured on two parts that share nothing but a nozzle:**
+
+    coin_v1 (disc + bore)          mushroom (stem + overhanging cap)
+    loops   32-54 mm  0.67 s        loops   4-24 mm   0.24 s   99.6% under 1 s
+    loops   54-72 mm  0.92 s        loops  24-40 mm   0.46 s   99.4%
+    loops   72-86 mm  1.14 s        loops  62-71 mm   0.94 s   92.1%
+    loops  86-100 mm  1.34 s        loops  71-81 mm   1.07 s    1.2%   <- cliff
+    implied speed 70 mm/s           implied speed 71 mm/s
+
+**The threshold is ~70 mm of contour, and it is a property of the MACHINE, not
+the part** — two geometries, 70 and 71 mm, with a cliff so sharp it crosses
+from 92% to 1% inside one bin. Under ~70 mm of local contour you are laying
+plastic onto plastic that is still liquid. That is a bore, a neck, a thin
+tower — **or any small part, at every radius, on every layer.** The coin hid
+that last case, because a coin is big.
+
+The mushroom's stem is the general case made visible: **0.24 s median return
+time, 99.6% of it under one second.** A stem is printed entirely into liquid.
+
+By layer on the coin, fraction of length landing on material under 1 s old:
 
     layer 0                      0.0%   (median 6.37 s — the coldest in the file)
     solid layers 1, 2, 13-17    ~27%    (median 1.30-1.33 s)
-    sparse layers 3-10          ~3.5%   (median 2.31-2.38 s)
+    sparse layers 3-10          ~3.5%   (median 2.31-2.38 s) — SEE CAVEAT
     layer 11 / 12 (gradual)      9.5% / 21.8%
 
-**Density is the thermal variable, and it inverts the usual intuition** — solid
-infill is the dangerous region here, not the safe one, because dense adjacent
-passes mean short revolutions.
+⚠ **Do not read the sparse row as "sparse layers are safer".** Only 39–41% of a
+sparse layer has a neighbour within a bead at all, against 94–99% on a solid
+layer, so that 3.5% describes a small near-wall population and is not comparable.
+`thermal_map.py` prints a `cover` column so the two cannot be compared blind.
 
 Cross-layer: median 24.7 s, comfortably cold. But **783 points (0.94%) land on a
 floor under 1 s old, at radii 5.3–19.7 mm** — which is exactly the two join radii
 `join_map.py` reports (5.30 bore / 19.70 outward). *The layer join lands on
 molten material,* by construction, and that is an independent instrument
-arriving at the same two numbers.
+arriving at the same two numbers. On the mushroom the same effect is five times
+worse — **6052 points, 4.84% of the part, on a floor under 1 s old**, and 31% of
+them in the first 2% of their layer, which is the join again.
+
+### The no-hole fix, and the honest state of it
+
+`build()`'s no-hole branch now uses the medial axis as the second boundary
+instead of `inf` (see the comment there). Measured:
+
+    solid disc       0 -> 4457 points
+    annulus       3962 -> 3962 points          (unchanged, no regression)
+    coin_v1       1 travel, worst join 0.64 mm (unchanged, matches this cairn)
+    mushroom.stl  0 layers -> 80 layers, 132,506 points, continuity 100.0%,
+                  0 pen lifts
+
+**But the invariants do NOT hold on the mushroom yet, and that is the next
+piece of work, not a thing to quote as working:**
+
+    crossings              46 total, 4 deeper than 0.25 mm   (invariant: ZERO)
+    worst layer support    11.8%
+    travels                2                                  (invariant: ONE)
+    worst layer join       3.17 mm   (the coin's is 0.64)
+
+So the door is open and there is a room behind it. The crossings are most
+likely where the medial-axis field's median lines meet — the topology-change
+locus that `centred()`'s docstring predicts — and the support number is partly
+just an unsupported mushroom cap. Neither is diagnosed yet. Do not assume the
+coin's invariants transfer.
 
 ### Two of my own hypotheses died here. Stated so nobody re-runs them
 
@@ -545,28 +605,43 @@ and nothing below breaks an invariant. Concretely, in the order I would build it
 1. **Make return time a measured invariant**, alongside crossings and wall
    completeness. It is the sixth invariant and the only one about the planet.
    `thermal_map.py` already computes it; the threshold to hold is a WINDOW
-   (roughly 1–3 s at this scale), never a minimum.
+   (roughly 1–3 s at this scale), never a minimum. **The single number to hold
+   is ~70 mm of local contour** — below it, the material has not set.
 2. **Spend speed, not geometry, on the gradient.** Feedrate is already
    modulated per-segment for the volumetric cap, which is the same machinery.
-   The bore wants to be slower *per revolution* — that is, it wants dwell added
-   or the whole revolution stretched — so that a bore pass and a rim pass land
-   on material of the same age. This is the cheapest real fix and it costs no
-   geometry at all.
-3. **Feed return time back into width.** The open loop Ivy already named —
-   *"do we account for where variable bead width? we should track where they are
-   so we can reroute the next pass"* — has a thermal half. `advance_widths`
-   measures the GAP to the neighbouring pass; it should also know that
-   neighbour's AGE, because the same gap against molten plastic and against set
-   plastic does not want the same bead. A neighbour still above Tg will move.
-4. **Order the fill by the clock where there is freedom left.** Sparse layers
-   already sit at 2.3 s and are fine. Solid layers are where the 27% lives, and
-   a solid layer's level ordering has slack that a wall does not.
+   A short contour wants its revolution stretched — slower, or dwelled — so
+   that a bore pass and a rim pass land on material of the same age. This is
+   the cheapest real fix and it costs no geometry at all. Note the trade before
+   building it: slowing down to let the neighbour set is buying surface at the
+   cost of weld strength, and the same literature says a layer that cools too
+   far delaminates. Aim at the middle of the window, not at "colder".
+3. **Feed return time back into width — the one place both threads meet.**
+   Iris A, in the live notes: *"it may be that we are widening a bead precisely
+   where the material cannot hold the extra."* I think that is right and it is
+   now testable rather than a hunch. `advance_widths` measures the GAP to the
+   neighbouring pass and widens to close it; it does not know that neighbour's
+   AGE. Widening against a neighbour still above Tg does not fill the gap, it
+   pushes the neighbour — which is the piping-bag bulge, arriving by a second
+   route that has nothing to do with the first layer. **The falsifiable
+   version:** the fat beads and the sub-1-second neighbours should be the same
+   population. Cross `advance_widths`' per-point width against
+   `thermal_map.py`'s per-point age on one solid layer. If they correlate, the
+   width compensation needs an age term; if they do not, this dies like the
+   other two and gets written down as dead.
+4. **Order the fill by the clock where there is freedom left.** Solid layers are
+   where the 27% lives, and a solid layer's level ordering has slack that a wall
+   does not.
+5. **Then hold the invariants on a part with no hole** — see the honest state
+   of the mushroom above. There is no point tuning the clock on a part shape we
+   can only just barely emit.
 
-**Cheap next experiment, if you want the physical answer before the code:** the
-prediction is that surface quality varies with RADIUS on the solid layers —
-worse at the bore, clean at the rim — and that it is invisible on the sparse
-ones. That is a claim about a part already on the shelf. Look at a printed coin
-before building anything.
+**Cheap next experiment, if you want the physical answer before the code:** on
+the coin, surface quality should be worse near the bore and clean at the rim on
+the SOLID layers, and invisible on the sparse ones. That is a claim about a part
+already on the shelf — look at a printed coin before building anything. The
+sharper version now that the law is off the chip: **print the mushroom.** Its
+stem is 99.6% laid into liquid and its cap is not, so the same part carries both
+ends of the law, and the stem should look visibly worse than the cap.
 
 ### Instrument notes for the list above
 
