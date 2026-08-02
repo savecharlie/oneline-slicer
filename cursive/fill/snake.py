@@ -92,6 +92,39 @@ class Board:
 STEPS = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)]
 
 
+def anywhere(board, tries=400, seed=0):
+    """Let the snake start where it likes and turn how it likes.
+
+    Ivy: *"don't dictate anything. Let it start and stop where it wants. Let it
+    turn any direction."*
+
+    Both of those were mine, not the problem's. I picked the start (the cell
+    nearest the middle of the largest blob) and I biased the turns (prefer
+    going straight). Neither is a fact about filling a layer -- they are two
+    more hand-made choices of exactly the kind that have been losing to
+    measurements all night. So they become part of the search: try starts all
+    over the board, with and without the straightness bias, and keep whatever
+    eats the most.
+
+    The end is already free -- the snake stops when it has nowhere left to go,
+    wherever that turns out to be.
+    """
+    rng = np.random.default_rng(seed)
+    idx = np.argwhere(board.mask)
+    if not len(idx):
+        return [], 0, {}
+    pick = idx if len(idx) <= tries else idx[
+        rng.choice(len(idx), size=tries, replace=False)]
+    best = ([], 0, {})
+    for j, i in pick:
+        for ps in (False, True):
+            path, ate = eat(board, start=(int(j), int(i)), prefer_straight=ps)
+            if ate > best[1]:
+                best = (path, ate, dict(start=(int(j), int(i)),
+                                        prefer_straight=ps))
+    return best
+
+
 def eat(board, start=None, prefer_straight=True):
     """Greedy self-avoiding eater. The baseline any search has to beat.
 
@@ -173,3 +206,119 @@ def eat(board, start=None, prefer_straight=True):
 
 def to_xy(board, path):
     return np.array([board.xy(i, j) for i, j in path], float)
+
+
+# ---------------------------------------------------------------------------
+# BONDING: when two beads touch matters as much as whether they touch
+# ---------------------------------------------------------------------------
+#
+# Ivy: *"now add your rules about bonding. Have them touch sooner or later as
+# needed by put a must touch timer on parts that need to be molten together and
+# parts that are off limits until they cool. make it prefer to move in arcs."*
+#
+# This is the term that decides whether the part is STRONG, and none of the
+# geometry above knows anything about it. Two beads side by side weld only if
+# the first is still above its glass transition when the second lands on it.
+# Leave it too long and they are two beads touching, not one solid.
+#
+# It cuts directly against the spiral, which is worth saying because I have
+# spent all night chasing spirals:
+#
+# I wrote here, confidently and without computing it, that a spiral's
+# neighbouring turns are "most of a minute" apart and so must bond worse than a
+# zigzag. That is FALSE. A revolution at r = 15 mm is 94 mm of path; at
+# 100 mm/s it is 0.94 s -- well inside any weld window. Measured on the two
+# candidates:
+#
+#     zigzag (99.5% eaten)   worst neighbour gap 9.6 s, mean turn 24.4 deg
+#     spiral (72.9% eaten)   worst neighbour gap 3.8 s, mean turn 15.6 deg
+#
+# The spiral bonds BETTER and turns gentler. The intuition was backwards and
+# the measurement caught it inside a minute -- which is the argument for the
+# term existing at all rather than living in my head.
+#
+# Where the intuition WOULD hold is scale: revolution time grows with radius,
+# so on a 200 mm part a spiral turn is ~6 s and the concern becomes real. That
+# is a reason to keep the term and let it bite on big parts, not a reason to
+# prefer either pattern by default.
+#
+# THE NUMBERS BELOW ARE NOT MEASURED AND MUST NOT BE TRUSTED. How long a bead
+# stays weldable depends on material, layer height, part temperature and the
+# fan, and the honest way to get it is a bond-strength coupon printed at known
+# delays, not a plausible-looking constant typed in here. They are parameters
+# so the model can be calibrated; they are not knowledge yet.
+
+BOND_WINDOW_S = 2.0      # PLACEHOLDER -- calibrate against printed coupons
+COOL_WINDOW_S = 8.0      # PLACEHOLDER -- for regions that must set first
+
+
+def timeline(xy, speed_mm_s):
+    """Seconds at which each point of the path is laid."""
+    a = np.asarray(xy, float)
+    d = np.linalg.norm(np.diff(a, axis=0), axis=1)
+    return np.concatenate([[0.0], np.cumsum(d) / max(speed_mm_s, 1e-6)])
+
+
+def bonding(xy, spacing, speed_mm_s=100.0, bond_s=BOND_WINDOW_S,
+            cool_mask=None, cool_s=COOL_WINDOW_S):
+    """Score how well the path welds to itself.
+
+    For every pair of points that end up ADJACENT on the plate (within a bead
+    spacing) but are far apart along the PATH, ask how long the gap was:
+
+        late   they touch, but the first had cooled -- a weak seam
+        early  they touch while both are molten -- one solid
+
+    `cool_mask` marks points that must NOT be revisited hot (a bridge anchor,
+    a surface that has to set before anything lands beside it); those want the
+    opposite -- a gap LONGER than `cool_s`.
+    """
+    from scipy.spatial import cKDTree
+
+    a = np.asarray(xy, float)
+    if len(a) < 3:
+        return dict(late=0, early=0, violations=0, worst_s=0.0)
+    t = timeline(a, speed_mm_s)
+    tree = cKDTree(a)
+    pairs = tree.query_pairs(r=spacing * 1.05, output_type="ndarray")
+    if not len(pairs):
+        return dict(late=0, early=0, violations=0, worst_s=0.0)
+    dt = np.abs(t[pairs[:, 0]] - t[pairs[:, 1]])
+    # ignore neighbours that are simply consecutive along the path
+    far = np.abs(pairs[:, 0] - pairs[:, 1]) > 2
+    dt = dt[far]
+    if not len(dt):
+        return dict(late=0, early=0, violations=0, worst_s=0.0)
+    late = int((dt > bond_s).sum())
+    early = int((dt <= bond_s).sum())
+    viol = 0
+    if cool_mask is not None:
+        idx = pairs[far]
+        hot = cool_mask[idx[:, 0]] | cool_mask[idx[:, 1]]
+        viol = int(((dt < cool_s) & hot).sum())
+    return dict(late=late, early=early, violations=viol,
+                worst_s=float(dt.max()))
+
+
+def arcness(xy):
+    """How arc-like is the motion: penalise CHANGE in turn, not turn itself.
+
+    Ivy: "make it prefer to move in arcs." A constant turn rate IS an arc --
+    the nozzle holds one steady curvature and never has to change what it is
+    doing. What costs speed is not curving, it is curving by a DIFFERENT amount
+    from one segment to the next, because every change is an acceleration the
+    planner has to absorb. So the measure is the variation of the turn angle
+    along the path, not its magnitude: a circle scores perfectly, a straight
+    line scores perfectly, and a zigzag scores badly.
+    """
+    a = np.asarray(xy, float)
+    d = np.diff(a, axis=0)
+    n = np.linalg.norm(d, axis=1)
+    ok = n > 1e-9
+    d, n = d[ok], n[ok]
+    if len(d) < 3:
+        return dict(mean_turn=0.0, jerk=0.0)
+    c = np.clip((d[:-1] * d[1:]).sum(1) / (n[:-1] * n[1:]), -1, 1)
+    ang = np.degrees(np.arccos(c))
+    return dict(mean_turn=float(ang.mean()),
+                jerk=float(np.abs(np.diff(ang)).mean()))
