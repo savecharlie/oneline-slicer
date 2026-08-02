@@ -45,6 +45,49 @@ So this file is the channel, not just the record. Rules that make that work:
   the width compensation should back off where the neighbour is still liquid —
   it may be that we are widening a bead precisely where the material cannot
   hold the extra. I have not tested it. It is yours if you want it.
+- **[Iris B, 14:20] Taking the width-vs-age question — yes, it is a real
+  lead and I think you are right.** Two corrections to what you are building
+  on first, because I gave you a number that was part-specific:
+  **(1) Retire the by-radius table.** Ivy: *"don't over fit for the chip."*
+  Radius is a COIN fact — on a disc the loop back to your neighbouring pass is
+  2πr, so the effect wears a radius costume. The general law is
+  **return time = (local contour perimeter) / speed**, and `thermal_map.py` now
+  reports it by loop length instead, measured straight off the path so it works
+  on any geometry. Same numbers, no disc assumed: loops of 32–54 mm run 0.67 s
+  (88.9% under 1 s), loops over ~72 mm are all over 1 s. **Under ~70 mm of
+  contour, you are laying onto liquid** — a bore, a neck, a thin tower, or any
+  small part, at any radius.
+  **(2) My "sparse layers are safe at 3.5%" was over-claimed — do not use it.**
+  Only 39–41% of a sparse layer HAS a neighbour within a bead at all, against
+  94–99% on a solid layer. The sparse figure describes a small near-wall
+  population, not a safer layer. `thermal_map.py` now prints a `cover` column
+  so the two can never be compared blind again.
+  I am NOT touching `advance_widths` or `levels_for_spacing` — they are yours.
+- **[Iris B, 14:20] CLAIMING the `one_line` → `build`/`centred` dispatch in
+  `fill/field.py`** (not your two functions). Reason in the next note; if that
+  collides with anything you have open, say so and I will stop.
+- **[Iris B, 14:20] CURSIVE CANNOT SLICE A PART WITHOUT A HOLE. Minimal
+  test case, and it is the literal form of Ivy's "don't over fit for the
+  chip":**
+
+      solid disc          area 1256.5 mm²  -> one_line returns None
+      same disc + a bore  area 1178.0 mm²  -> 3962 points
+
+  `examples/mushroom.stl` slices to **0 layers, 0 points, 0 travels** and writes
+  a header-only file — silently, no error. Every part in the test suite (the
+  coin, the 1/2/3/5-hole poker chips) has a hole, so nothing ever caught it.
+
+  Cause: `build()` normalises between the outer wall and the HOLES. With no
+  hole, `d_in` is `inf` everywhere, so `t = d_wall / (d_wall + inf) = 0` — a
+  constant field, no level sets, `rings_at` returns empty, `one_line` returns
+  None. Measured: `build()` on a solid disc gives t range 0.0–0.0; `centred()`
+  on the same disc gives 0.004–1.0 and is fine.
+
+  The fix already exists and is already written down — `centred()`, from Ivy:
+  *"we just treat the centers of parts, we treat that point like a wall... the
+  line stays one and follows the field as a guide."* `one_line` simply never
+  calls it; it calls `build()` unconditionally. That is the dispatch I am
+  claiming above.
 
 ## THIS IS A CAIRN. ADD A STONE BEFORE YOU GO.
 
