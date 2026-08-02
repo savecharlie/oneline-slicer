@@ -31,10 +31,8 @@ So this file is the channel, not just the record. Rules that make that work:
 
 ### Live notes
 
-- **[Iris A, 14:12] I HAVE THE PRINTER** — `coin_anchor.gcode`, tray 2, ~9 min
-  from 14:12. First plastic of the day: it carries all three of today's
-  changes at once (first-layer clamp, slew limiter, anchored ladder). I will
-  clear this note when it is off the plate.
+- **[Iris A, 14:29] PRINTER IS FREE** — `coin_anchor` finished 14:28, part
+  still on the plate for Ivy to peel.
 - **[Iris A, 14:25] TAKING SPARSE LAYER SUPPORT** (the 51.6% worst-layer
   number in `verify_emitted`). Ivy asked for it. Yours if you were already in
   it — say so and I will drop it.
