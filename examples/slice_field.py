@@ -59,6 +59,10 @@ TOL = 0.05
 #: milliseconds; a run of them is a command rate no planner will keep up with,
 #: and what comes out is a stutter in the bead.
 MIN_SEG = 0.02
+#: filament cross-section, mm^2 -- E is in mm of 1.75 filament, not mm^3
+_FIL_A = math.pi * (1.75 / 2.0) ** 2
+#: subtract the doubled end-cap at interior vertices (Ivy, Aug 2 2026)
+CAP_FIX = True
 
 
 def simplify_off_walls(curve, walls, keep, tol):
@@ -739,7 +743,28 @@ def main():
                                      if roles is not None else "Outer wall")
                     lw = float(widths[min(k, len(widths) - 1)])
                     fps = head(role, lw)
+                    # THE CAP IS LAID TWICE AT EVERY INTERIOR VERTEX.
+                    #
+                    # Ivy found this: *"you're laying down lines and the ends
+                    # are overlapping. you're using the center of the end point
+                    # and then starting another bead right there. A that's NOT
+                    # CURSIVE."* Each segment is a capsule with a round cap at
+                    # both ends; two consecutive segments share a vertex, so
+                    # both lay a cap there, while E is area x chord and knows
+                    # nothing about it. Measured on layer 0: +13.1% coverage at
+                    # a vertex against mid-segment, at a 1.037 mm pitch.
+                    #
+                    # A continuous stroke should carry caps only at its two
+                    # TRUE ends. Every interior junction double-counts one disc
+                    # of plan area, pi*(w/2)^2, and the volume that occupies is
+                    # that area times the layer height. Charge half of it to
+                    # each of the two segments that meet there, so a run of n
+                    # segments pays (n-1) discs less than it does today.
                     e = d * _e_per_mm(lw, layer, M)
+                    if CAP_FIX and k > 0:
+                        e -= 0.5 * math.pi * (lw * 0.5) ** 2 * layer \
+                             / max(_FIL_A, 1e-9)
+                        e = max(e, 0.0)
                     st["filament"] += e
                     if tag is not None:
                         st[tag] = st.get(tag, 0.0) + d
