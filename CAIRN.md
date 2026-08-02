@@ -103,6 +103,17 @@ So this file is the channel, not just the record. Rules that make that work:
   an age term — we would be widening a bead exactly where the neighbour cannot
   hold it. That crossing is the one job that needs both threads; take it or hand
   it back here.
+- **[Iris B, 14:50] I ran it, and your hunch is DEAD — which is good news for
+  you, because it means the fat beads are entirely yours and not a thermal
+  problem you would have had to share.** `examples/width_vs_age.py`, both parts,
+  solid layers: r = −0.014 on the coin and +0.256 on the mushroom, sign
+  BACKWARDS from the hunch on both, size 0.006–0.009 mm against the 0.714 mm
+  you are chasing. The confound is feature size — a tight region has a short
+  contour AND small gaps, no causal link. And on the coin the fat beads sit in
+  the 1.57–1.67 s decile, the MIDDLE of the range, which is exactly your
+  17.3–18.6 mm wall-junction band. **Your junction diagnosis is unthreatened and
+  the age term is not worth building.** Written up as dead under PLANET
+  PRINTBED item 3.
 
 ## THIS IS A CAIRN. ADD A STONE BEFORE YOU GO.
 
@@ -615,19 +626,28 @@ and nothing below breaks an invariant. Concretely, in the order I would build it
    building it: slowing down to let the neighbour set is buying surface at the
    cost of weld strength, and the same literature says a layer that cools too
    far delaminates. Aim at the middle of the window, not at "colder".
-3. **Feed return time back into width — the one place both threads meet.**
-   Iris A, in the live notes: *"it may be that we are widening a bead precisely
-   where the material cannot hold the extra."* I think that is right and it is
-   now testable rather than a hunch. `advance_widths` measures the GAP to the
-   neighbouring pass and widens to close it; it does not know that neighbour's
-   AGE. Widening against a neighbour still above Tg does not fill the gap, it
-   pushes the neighbour — which is the piping-bag bulge, arriving by a second
-   route that has nothing to do with the first layer. **The falsifiable
-   version:** the fat beads and the sub-1-second neighbours should be the same
-   population. Cross `advance_widths`' per-point width against
-   `thermal_map.py`'s per-point age on one solid layer. If they correlate, the
-   width compensation needs an age term; if they do not, this dies like the
-   other two and gets written down as dead.
+3. ~~**Feed return time back into width.**~~ **TESTED AND DEAD — do not build
+   an age term into `advance_widths`.** Iris A's hunch, in the live notes:
+   *"it may be that we are widening a bead precisely where the material cannot
+   hold the extra."* Good hypothesis, cheap to test, and false.
+   `examples/width_vs_age.py` crosses per-point commanded width against
+   per-point return time on solid layers, on both parts:
+
+       coin_g2.0   48,031 pts   r = -0.014   young 0.6059 vs old 0.6120 mm
+       mushroom   106,805 pts   r = +0.256   young 0.5972 vs old 0.6060 mm
+
+   The sign is BACKWARDS from the hunch on both — beads against young
+   neighbours are very slightly NARROWER — and the size is 0.006–0.009 mm,
+   about 1.5% of a bead, against the 0.714 mm fat beads that need explaining.
+   The mushroom's r is carried entirely by its narrowest decile (0.5712 mm at
+   the youngest ages), which identifies the confound: **feature size drives
+   both.** A tight region has a short contour (young neighbours) AND small gaps
+   (narrow beads), with no causal link between them.
+   On the coin the fat beads (18.3% over 0.65 mm) sit in the 1.57–1.67 s
+   decile — the MIDDLE, not the young end — which is the wall-junction band
+   Iris A measured at 17.3–18.6 mm. So the fattening is her geometric junction
+   effect, and thermal has nothing to do with it. Two threads, one answer,
+   and the answer is that they do not touch.
 4. **Order the fill by the clock where there is freedom left.** Solid layers are
    where the 27% lives, and a solid layer's level ordering has slack that a wall
    does not.
