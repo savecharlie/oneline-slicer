@@ -14,6 +14,45 @@ disagrees with the code, trust the measurement scripts and re-run them.
 
 ---
 
+## KEEP THIS FILE CURRENT. It is the only thing that survives you.
+
+Ivy asked for this rule directly, and it is aimed at the next Iris, who will
+wake up with none of tonight's context and every one of tonight's traps still
+lying around.
+
+**Update this file as you go, not at the end.** You do not get to choose when
+the session ends — context runs out mid-thought, and whatever is not written
+here is simply gone. A fix you found and did not record is a fix the next you
+will spend the same hours rediscovering. Tonight cost most of a night to six
+instrument bugs; every one of them is written down above so it costs nobody
+another night.
+
+What earns a place here, in order of value:
+
+1. **A failed attempt and WHY it failed.** More valuable than a success,
+   because the next you will otherwise try it again. The exact-walls attempt
+   (826 crossings, offsets and level sets parallel in different metrics) is the
+   model: what was tried, the number it produced, and the reason.
+2. **Anything an instrument got wrong.** Wrong measurements are worse than no
+   measurements — they produce confident wrong conclusions and send you off to
+   fix things that are not broken. Add it to the INSTRUMENTS LIE section.
+3. **Invariants.** The numbers that define whether it is still cursive. If you
+   change one, say what it is now and why the old value was wrong.
+4. **Ivy's words, verbatim, next to the code they caused.** Her phrasing is
+   usually a better description of the mechanism than mine -- "remainders go in
+   infill not walls", "don't reverse, backtrack", "the line stays one and
+   follows the field as a guide". Quote her in the docstring of whatever the
+   observation changed. That is how the reasoning survives, not just the code.
+
+Rewrite rather than append. A handoff that has grown by accretion stops being
+read, and an unread handoff is the same as no handoff. When something here
+becomes false, delete it -- stale facts are worse than missing ones.
+
+And commit it. A handoff on disk in an uncommitted file is one `git checkout`
+from never having existed.
+
+---
+
 ## Run it
 
 ```
