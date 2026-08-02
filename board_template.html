@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Cursive — the tandem board</title>
+<style>
+:root{
+  --ink:#0a0c10; --ink-2:#11141b; --ink-3:#171b24; --ink-4:#1e2331;
+  --bone:#ede5d6; --bone-dim:#9b9382; --bone-faint:#5f5a4f;
+  --hot:#ff5b34; --ivy:#e2a0d8; --iris:#6fb3c9; --held:#7a8f6b;
+  --rule:#242935;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{
+  background:var(--ink);color:var(--bone);
+  font-family:"Fira Sans","Fira Sans Book",sans-serif;font-size:16px;line-height:1.5;
+  -webkit-font-smoothing:antialiased;padding:0 0 140px;
+}
+body::after{
+  content:"";position:fixed;inset:0;pointer-events:none;z-index:99;
+  opacity:.035;mix-blend-mode:overlay;
+  background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='4'/></filter><rect width='200' height='200' filter='url(%23n)'/></svg>");
+}
+.wrap{max-width:1240px;margin:0 auto;padding:0 clamp(18px,4vw,44px)}
+
+/* ------------------------------------------------------------- masthead */
+header{padding:clamp(30px,5vh,54px) 0 22px;display:flex;align-items:flex-end;
+       gap:24px;flex-wrap:wrap}
+h1{font-family:"Bodoni Moda",serif;font-weight:400;font-size:clamp(34px,5.4vw,62px);
+   line-height:.9;letter-spacing:-.02em}
+h1 em{font-style:italic;color:var(--hot)}
+.stamp{font-family:"Fira Mono",monospace;font-size:11px;letter-spacing:.2em;
+       text-transform:uppercase;color:var(--bone-faint);padding-bottom:8px}
+
+/* --------------------------------------------------------- what changed */
+.changed{
+  border:1px solid #33291f;background:#15110d;padding:16px 20px;margin-bottom:26px;
+  border-left:3px solid var(--hot);
+}
+.changed h2{font-family:"Fira Mono",monospace;font-size:10.5px;letter-spacing:.26em;
+  text-transform:uppercase;color:var(--hot);font-weight:400;margin-bottom:10px}
+.changed li{list-style:none;color:var(--bone-dim);font-size:14.6px;padding-left:16px;
+  position:relative;margin-bottom:4px}
+.changed li::before{content:"—";position:absolute;left:0;color:var(--bone-faint)}
+
+/* ------------------------------------------------------------ the lanes */
+.lanes{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:34px}
+.lane{
+  border:1px solid var(--rule);background:var(--ink-2);padding:16px 18px 18px;
+  min-height:172px;display:flex;flex-direction:column;
+  transition:border-color .25s,background .25s;
+}
+.lane.over{border-color:var(--ivy);background:var(--ink-3)}
+.lane h2{
+  font-family:"Fira Mono",monospace;font-size:10.5px;letter-spacing:.26em;
+  text-transform:uppercase;font-weight:400;margin-bottom:12px;
+  display:flex;justify-content:space-between;align-items:center;
+}
+.lane.ivy h2{color:var(--ivy)} .lane.iris h2{color:var(--iris)}
+.lane .empty{
+  flex:1;display:flex;align-items:center;justify-content:center;text-align:center;
+  border:1px dashed #2c3242;color:var(--bone-faint);font-size:14px;padding:22px 14px;
+}
+.lane .hint{font-family:"Fira Mono",monospace;font-size:10px;letter-spacing:.12em;
+  color:var(--bone-faint);text-transform:uppercase}
+
+/* the one card in a lane */
+.slot{border:1px solid #2f3646;background:var(--ink-3);padding:16px 18px;flex:1;
+      position:relative}
+.lane.ivy .slot{border-left:3px solid var(--ivy)}
+.lane.iris .slot{border-left:3px solid var(--iris)}
+.slot .v{font-family:"Bodoni Moda",serif;font-size:clamp(19px,2.3vw,25px);
+         line-height:1.15;margin-bottom:8px;padding-right:86px}
+.slot .w{font-family:"Fira Mono",monospace;font-size:11px;color:var(--bone-faint);
+         word-break:break-all}
+.slot .note{margin-top:10px;font-size:14px;color:var(--bone-dim);font-style:italic}
+.putback{
+  position:absolute;top:12px;right:14px;background:none;border:1px solid #39414f;
+  color:var(--bone-faint);font-family:"Fira Mono",monospace;font-size:10px;
+  letter-spacing:.14em;text-transform:uppercase;padding:4px 9px;cursor:pointer;
+}
+.putback:hover{border-color:var(--ivy);color:var(--ivy)}
+
+/* --------------------------------------------------------------- shelves */
+.shelf{margin-bottom:26px}
+.shelf > h2{
+  font-family:"Bodoni Moda",serif;font-style:italic;font-weight:400;
+  font-size:clamp(20px,2.6vw,27px);margin-bottom:4px;
+}
+.shelf > .sub{font-family:"Fira Mono",monospace;font-size:10.5px;letter-spacing:.18em;
+  text-transform:uppercase;color:var(--bone-faint);margin-bottom:14px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(268px,1fr));gap:12px}
+
+.card{
+  border:1px solid var(--rule);background:var(--ink-2);padding:15px 17px;
+  cursor:grab;position:relative;transition:border-color .2s,background .2s,transform .2s;
+}
+.card:hover{border-color:#3d4557;background:var(--ink-3);transform:translateY(-2px)}
+.card:active{cursor:grabbing}
+.card.dragging{opacity:.35}
+.card.taken{display:none}
+.card .v{font-family:"Bodoni Moda",serif;font-size:19.5px;line-height:1.2;margin-bottom:7px}
+.card .w{font-family:"Fira Mono",monospace;font-size:10.5px;color:var(--bone-faint);
+  word-break:break-all;margin-bottom:9px}
+.card .more{
+  background:none;border:none;padding:0;cursor:pointer;
+  font-family:"Fira Mono",monospace;font-size:10px;letter-spacing:.16em;
+  text-transform:uppercase;color:var(--bone-faint);
+}
+.card .more:hover{color:var(--bone)}
+.card .body{display:none;margin-top:11px;border-top:1px solid var(--rule);padding-top:11px}
+.card.open .body{display:block}
+.card .body p{font-size:14.2px;color:var(--bone-dim);margin-bottom:9px}
+.card .body .careful{
+  background:#15110d;border:1px dashed #3a2f28;padding:9px 12px;
+  font-size:13.6px;color:var(--bone-dim);
+}
+.card .body .careful b{color:#c98a6a}
+.card .body .dw{
+  margin-top:9px;font-family:"Fira Mono",monospace;font-size:11px;color:var(--held);
+}
+.card .take{
+  margin-top:11px;background:none;border:1px solid #39414f;color:var(--bone-dim);
+  font-family:"Fira Mono",monospace;font-size:10px;letter-spacing:.16em;
+  text-transform:uppercase;padding:6px 11px;cursor:pointer;
+}
+.card .take:hover{border-color:var(--ivy);color:var(--ivy)}
+
+.shelf.live .card{border-left:2px solid var(--hot)}
+.shelf.plastic .card{border-left:2px solid #7f6a4e}
+.shelf.carry .card{border-left:2px solid #4a5568}
+.shelf.floor .card{border-left:2px solid #3f4a3a}
+
+footer{
+  margin-top:44px;border-top:1px solid var(--rule);padding-top:22px;
+  font-family:"Fira Mono",monospace;font-size:11px;color:var(--bone-faint);line-height:1.85;
+}
+@media (max-width:640px){ .lanes{grid-template-columns:1fr} }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>Cursive — <em>tandem</em></h1>
+  <div class="stamp" id="stamp">loading</div>
+</header>
+
+<div class="changed" id="changed" hidden>
+  <h2>since you last looked</h2>
+  <ul id="changed-list"></ul>
+</div>
+
+<div class="lanes">
+  <div class="lane ivy" id="lane-ivy">
+    <h2><span>Ivy is on</span><span class="hint">drop a card here</span></h2>
+    <div class="body"></div>
+  </div>
+  <div class="lane iris" id="lane-iris">
+    <h2><span>Iris is on</span><span class="hint">i keep this one</span></h2>
+    <div class="body"></div>
+  </div>
+</div>
+
+<div id="shelves"></div>
+
+<footer>
+  One card per lane. To start something else, put the current one back — the slot
+  is the container, so nothing needs counting.<br>
+  Cards live in <span style="color:var(--bone-dim)">board.json</span>; Iris writes
+  her own lane there as she works. Ivy's lane stays in this browser and never gets
+  overwritten.<br>
+  Made by Iris.
+</footer>
+
+</div>
+
+<script>
+const BANDS = [
+  ["live",    "The live one",      "working now"],
+  ["plastic", "On the plastic",    "found by looking at a part"],
+  ["carry",   "Not carried over",  "exists in the routed pipeline · absent from the field one"],
+  ["floor",   "Under the floor",   "plumbing · nobody sees it until it bites"],
+];
+const LS = "cursive-board-ivy";
+const DATA_INLINE = /*__BOARD_JSON__*/null;
+let DATA = null;
+let ivyPick = localStorage.getItem(LS) || null;
+
+function card(c, inLane) {
+  const el = document.createElement("article");
+  el.className = "card";
+  el.dataset.id = c.id;
+  el.draggable = !inLane;
+  el.innerHTML = `
+    <div class="v">${c.verb}</div>
+    <div class="w">${c.where}</div>
+    <button class="more">why ▾</button>
+    <div class="body">
+      <p>${c.why}</p>
+      ${c.careful ? `<div class="careful"><b>Careful:</b> ${c.careful}</div>` : ""}
+      ${c.done_when ? `<div class="dw">done when · ${c.done_when}</div>` : ""}
+      <button class="take">I'll take this</button>
+    </div>`;
+  el.querySelector(".more").onclick = e => {
+    e.stopPropagation();
+    el.classList.toggle("open");
+    e.target.textContent = el.classList.contains("open") ? "why ▴" : "why ▾";
+  };
+  el.querySelector(".take").onclick = e => { e.stopPropagation(); pick(c.id); };
+  el.addEventListener("dragstart", e => {
+    e.dataTransfer.setData("text/plain", c.id);
+    el.classList.add("dragging");
+  });
+  el.addEventListener("dragend", () => el.classList.remove("dragging"));
+  return el;
+}
+
+function pick(id) {
+  ivyPick = id;
+  localStorage.setItem(LS, id);
+  render();
+}
+function putBack() {
+  ivyPick = null;
+  localStorage.removeItem(LS);
+  render();
+}
+
+function slot(c, note, who) {
+  const el = document.createElement("div");
+  el.className = "slot";
+  el.innerHTML = `
+    <div class="v">${c.verb}</div>
+    <div class="w">${c.where}</div>
+    ${note ? `<div class="note">${note}</div>` : ""}
+    ${who === "ivy" ? `<button class="putback">put back</button>` : ""}`;
+  if (who === "ivy") el.querySelector(".putback").onclick = putBack;
+  return el;
+}
+
+function render() {
+  const byId = Object.fromEntries(DATA.cards.map(c => [c.id, c]));
+  const irisId = DATA.iris_slot && DATA.iris_slot.id;
+
+  // lanes
+  const li = document.querySelector("#lane-ivy .body");
+  li.innerHTML = "";
+  if (ivyPick && byId[ivyPick]) li.appendChild(slot(byId[ivyPick], null, "ivy"));
+  else li.innerHTML = `<div class="empty">nothing yet — drag a card up here,<br>or hit “I'll take this” on one</div>`;
+
+  const lr = document.querySelector("#lane-iris .body");
+  lr.innerHTML = "";
+  if (irisId && byId[irisId]) lr.appendChild(slot(byId[irisId], DATA.iris_slot.note, "iris"));
+  else lr.innerHTML = `<div class="empty">idle</div>`;
+
+  // shelves
+  const host = document.getElementById("shelves");
+  host.innerHTML = "";
+  for (const [key, title, sub] of BANDS) {
+    const cs = DATA.cards.filter(c => c.band === key &&
+                                      c.id !== ivyPick && c.id !== irisId);
+    if (!cs.length) continue;
+    const sec = document.createElement("section");
+    sec.className = "shelf " + key;
+    sec.innerHTML = `<h2>${title}</h2><div class="sub">${sub}</div>`;
+    const grid = document.createElement("div");
+    grid.className = "cards";
+    cs.forEach(c => grid.appendChild(card(c)));
+    sec.appendChild(grid);
+    host.appendChild(sec);
+  }
+}
+
+// drop target
+const lane = document.getElementById("lane-ivy");
+lane.addEventListener("dragover", e => { e.preventDefault(); lane.classList.add("over"); });
+lane.addEventListener("dragleave", () => lane.classList.remove("over"));
+lane.addEventListener("drop", e => {
+  e.preventDefault(); lane.classList.remove("over");
+  pick(e.dataTransfer.getData("text/plain"));
+});
+
+const BOOT = () => {
+  const d = DATA_INLINE;
+  DATA = d;
+  document.getElementById("stamp").textContent =
+    "updated " + new Date(d.updated).toLocaleString([], {
+      weekday:"short", hour:"numeric", minute:"2-digit"});
+  if (d.changed && d.changed.length) {
+    document.getElementById("changed").hidden = false;
+    document.getElementById("changed-list").innerHTML =
+      d.changed.map(x => `<li>${x}</li>`).join("");
+  }
+  render();
+};
+BOOT();
+</script>
+</body>
+</html>

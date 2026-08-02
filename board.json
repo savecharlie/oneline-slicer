@@ -1,0 +1,126 @@
+{
+  "updated": "2026-08-02T13:05:00-07:00",
+  "iris_slot": {
+    "id": "seam-irrational",
+    "note": "reading the join step in slice_field.py; keeping the 0.6-bead bound, changing what the step IS"
+  },
+  "changed": [
+    "the coin came off the plate — printer is FINISH, bed clear",
+    "first layer measured: 0.598 mm at 0.28, F900. flow is FINE. not an extrusion problem.",
+    "my first measurement of it was wrong — skipped the arcs, which are 41% of that layer",
+    "poker_chip.py docstring said fluted; FLUTES = 0. fixed."
+  ],
+  "cards": [
+    {
+      "id": "seam-irrational",
+      "verb": "Make the join step irrational",
+      "where": "cursive/../examples/slice_field.py:352",
+      "band": "plastic",
+      "why": "The join walks by a constant angular step. Constant = a rational fraction of a turn = the marks land on a few rays with empty wedges between them. That is the diagonal seam, and it is the same object as the spokes in the maker's angle game (144° scores 8, 137.508° scores 100).",
+      "careful": "Rotating the START angle by the golden angle is ALREADY TRIED AND BROKE THE PART — it moves both ends of the curve, so consecutive layers stopped meeting: 1 travel became 18, worst join 0.00 → 39.48 mm. Do not scatter. Keep today's magnitude bound of 0.6 bead and change only what the step is.",
+      "done_when": "worst layer join stays ≤ 0.45 mm, one travel for the whole part, zero crossings"
+    },
+    {
+      "id": "coverage-floor",
+      "verb": "Compute the most any path COULD cover",
+      "where": "new — examples/coverage_floor.py",
+      "band": "live",
+      "why": "94.84% on the 5-hole chip is only a failure if better was possible. A bead of finite width cannot enter a sharp corner; the leftover is a computable quantity. Get the floor first, then spend effort only on the gap between the floor and us.",
+      "careful": "The maker's integer gasket is the shape of the argument — fill every gap with the largest disc that fits and what remains is a definite residual set, not sloppiness.",
+      "done_when": "a number, per chip, for the maximum coverage achievable at the minimum extrudable bead"
+    },
+    {
+      "id": "coverage-instrument",
+      "verb": "Re-score one layer with round joins",
+      "where": "cursive/fill/solve.py:54",
+      "band": "live",
+      "why": "The solver scores coverage with buffer(w*0.5, join_style=2) — MITRE joins, whose default 5.0 limit throws a spike past where plastic actually is — and a FIXED w against an emitter that lays variable beads. Both inflate. If the solver is choosing paths on an inflated number it is optimising the wrong thing.",
+      "careful": "Suspected, not measured. Do the swap on one layer and see how far the number moves before believing either version.",
+      "done_when": "both numbers side by side for the same layer"
+    },
+    {
+      "id": "first-layer",
+      "verb": "Find out why the first layer breaks",
+      "where": "the part in Ivy's hand",
+      "band": "plastic",
+      "why": "Flow is measured and it is fine — 0.598 mm at 0.28, F900, same as every other layer and same as the chips. So it is not extrusion. Two things I can support from the file: brim_type = no_brim on a 39 mm coin with nothing anchoring it, and a first layer height of 0.28 where Bambu's own default is 0.2 — less squish into the plate, less grip.",
+      "careful": "I have not seen the part. Do not pick between those two from the armchair.",
+      "done_when": "we know which one it is"
+    },
+    {
+      "id": "wavy-walls",
+      "verb": "Make the field offset-like near the wall",
+      "where": "cursive/fill/field.py",
+      "band": "plastic",
+      "why": "Only the first wall pass is a true polygon offset. Every pass behind it is a level set of a RATIO field, so its physical depth rides on local width — wall 2 wanders 0.112 mm, wall 3 wanders 0.155. Take level sets of d_wall itself for the first few passes and transition to the ratio field deeper in, so there is no seam between two notions of parallel.",
+      "careful": "Making every wall an exact buffer offset is ALREADY TRIED: 826 crossings. Offsets and level sets are parallel in DIFFERENT METRICS — buffer is equidistant in Euclidean distance, a level set is equidistant in the field, and on an octagon those families diverge.",
+      "done_when": "outer wall still 100.00% complete and the far half stops wandering 0.3 mm"
+    },
+    {
+      "id": "crinkle",
+      "verb": "Diff an even and an odd layer",
+      "where": "examples/ — new script",
+      "band": "plastic",
+      "why": "Layers 1 and 3 crinkle, layer 2 does not. Alternating layers are the point-reversed ones so the alternation correlates — but widths ARE computed after the reversal, so that is not it. Undiagnosed. The move is dumb and direct: read what actually differs in the emitted G-code.",
+      "careful": "Sample the arcs. Half that file is G2/G3 and treating them as chords has lied twice already.",
+      "done_when": "one named difference between an even and an odd layer"
+    },
+    {
+      "id": "brim",
+      "verb": "Carry the brim into the field pipeline",
+      "where": "cursive/emit.py + path.py → slice_field",
+      "band": "carry",
+      "why": "Written and working on the routed path. Nothing sticks the field pipeline's first layer down at all — which may or may not be the first-layer problem, but is a hole either way.",
+      "done_when": "a coin comes off the field pipeline with a brim on it"
+    },
+    {
+      "id": "pause",
+      "verb": "Carry pause layers over",
+      "where": "cursive/emit.py + machine.py",
+      "band": "carry",
+      "why": "Colour changes and magnet inserts. Needs the same layer-change hook the routed emitter already has.",
+      "done_when": "a pause fires at the layer it was asked for"
+    },
+    {
+      "id": "ironing",
+      "verb": "Carry ironing over",
+      "where": "cursive/emit_route.py + dials.py",
+      "band": "carry",
+      "why": "The top-surface finish pass. Matters most on a chip you look at edge-on.",
+      "done_when": "a top surface comes out ironed"
+    },
+    {
+      "id": "bridge",
+      "verb": "Carry bridge detection over",
+      "where": "cursive/bridge.py",
+      "band": "carry",
+      "why": "With its own flow and speed. Gradual infill is currently carrying the whole load under a skin.",
+      "done_when": "a bridged span gets its own flow and speed"
+    },
+    {
+      "id": "one-wall-top",
+      "verb": "Carry one-wall-top over",
+      "where": "emit_route.py:415",
+      "band": "carry",
+      "why": "Built and verified — on the routed emitter. The field pipeline never calls it. Ivy: 'one wall holds the dimension, one stroke seals it.'",
+      "done_when": "the field pipeline drops inner walls over a top surface"
+    },
+    {
+      "id": "3mf",
+      "verb": "Emit real plate metadata",
+      "where": "the 3MF wrapper",
+      "band": "floor",
+      "why": "Our minimal 3MF has no plate metadata, so the printer reports layer_num = 0, mc_print_line_number = 0, and a garbage time estimate. Those are not three problems. Fix the wrapper and all three come back — including real progress on a long print instead of guessing.",
+      "done_when": "the printer reports a true layer number"
+    },
+    {
+      "id": "licence",
+      "verb": "Replace the five ported functions",
+      "where": "_e_per_mm · bead_spacing · _simplify · _arcs · ACCEL",
+      "band": "floor",
+      "why": "AGPL is correct today because ported Orca/Prusa/Cura code sits in the import path. The field pipeline still touches exactly five. Replacing them is the WHOLE of the work to make the slicer independently licensable — field, spiralize, hcycle, chain, the slicer, the verifiers and the viewer are already original.",
+      "careful": "Do not merge into Orca. It is AGPL; merging makes the derivative AGPL and there is nothing left to sell.",
+      "done_when": "all five are ours and the licence can change"
+    }
+  ]
+}
