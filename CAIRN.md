@@ -85,7 +85,7 @@ Useful flags: `--density`, `--gradual N`, `--gradual-step 2.0|1.5`,
 | sparse layer support | 100% (backtracking) |
 | peak volumetric | 12.5 mm³/s against the profile's declared 12 |
 | min segment | 0.066 mm — no degenerate moves |
-| layer joins | 0.45 mm, no direction reversals |
+| layer joins | **0.645 mm** worst on `coin_g2.0` (Aug 2, `join_map.py`), no direction reversals. The 0.45 mm this line used to claim was measured on an older file; do not quote it. |
 
 ## The architecture, and why each piece exists
 
@@ -158,18 +158,82 @@ layer 1 and 3 that way."* Alternating layers are the point-reversed ones so the
 alternation correlates — but widths ARE computed after the reversal, so that is
 not it. Undiagnosed. Compare an even and an odd layer's emitted G-code directly.
 
+**The first layer breaks, and it is the WIDTH not the speed. Measured Aug 2
+2026 on `coin_g2.0.gcode`.** Ivy, looking at the part: *"a piping bag that's…
+not going back on itself, but slowing maybe? And then speeding up. Causing beads
+that go from small at both ends to fat in the middle of the bead. Perhaps we're
+squeezing harder there?"* Right about the squeeze, and the cause is sharper than
+the guess: **the speed never changes at all** — layer 0 has ONE F change in 2565
+extruding segments, F900 throughout — while the commanded width swings **0.597 →
+0.848 mm**, which is 2.12x the 0.4 nozzle. Constant tip speed, 42% more plastic
+per millimetre. That is the piping bag, exactly.
+
+It is the SOLID layers that do it, and the reason is one argument:
+
+    ws = F.advance_widths(c, w, layer, nominal=sp, wmax=None if is_solid else w)
+
+`wmax` clamps SPARSE layers only; solid layers run unclamped. Measured share of
+bead length over 0.62 mm — layer 0: 16%, layer 1: 18%, layer 2: 19%, layer 3
+(sparse): 0%, whose widest bead is 0.603. The guard was added for a real reason
+(on a sparse layer, chasing the gap to 0.870 mm just spends plastic filling
+space that is meant to be empty) and it left the layer stuck to the plate free
+to swell to twice the nozzle.
+
+**The trade, before anyone "fixes" it:** that breathing is what closes gaps, so
+clamping solid layers buys surface and costs COVERAGE — the other open number
+above. Do layer 0 alone first, where adhesion matters and coverage does not yet,
+and print it before touching layers 1 and 2.
+
+Flow rate is not the constraint: 0.848 x 0.28 x 15 mm/s = 3.6 mm³/s, far under
+the 12 cap. It is purely geometric — too much plastic for the space.
+
+*Also measured, and it is NOT the cause: extrusion is correct.* The first layer
+is 0.598 mm at 0.28 mm, F900, statistically identical to every other layer and
+to the chips. A first pass that said otherwise (0.335 mm, "40% under-extruded")
+had skipped G2/G3 — 41.5% of that layer's length is arcs, counted as zero
+distance while still counting their E. Validate any bead-width instrument
+against the chips' known 0.589 mm before believing it.
+
 **Faint diagonal seam.** The layer join walks by a constant angular step per
 layer, and a constant step per layer is a helix. Needs a non-repeating walk,
 still bounded under a bead so joins stay tight.
 
-*Named properly, Aug 2 2026, from the maker's `art/the-angle-game/`.* Turn by a
-step that is a low-order **rational** fraction of a full turn and the marks land
-on a few rays with empty wedges between — radial spokes. That is what the seam
-is. Verified in her piece by packing score (minimum centre-to-centre spacing,
-golden = 100): 144° (=2/5) → 8, 120° → 5, 90° → 6, 137.0° → 65, **137.508° →
-100**, 137.7° → 66. The cure is an **irrational** — ideally most-irrational —
-fraction of a turn, whose continued fraction is all 1s and so is slowest of all
-to be approximated by a fraction, i.e. never lines up into a spoke.
+**MEASURED Aug 2 2026, and the "helix" story above is WRONG — it is not a helix,
+and the spoke story I replaced it with was wrong too.** `examples/join_map.py`
+reports every join's angle and radius off the G-code. On `coin_g2.0`:
+
+    odd  layers   angle   3.0 -  36.7 deg   radius 5.30 - 5.30 mm   (the bore end)
+    even layers   angle   5.4 -  33.8 deg   radius 19.70 - 19.70 mm (the outward end)
+    every join lies in a 33.7 degree wedge     worst join 0.645 mm
+
+Two facts kill both theories. (1) **Nothing repeats.** The step is
+`(w*0.6)/r` ≈ 0.0185 rad, so `step/2π` ≈ 0.0029 and the pattern's period is ~340
+layers — an 18-layer coin never comes back round, so there is no low-order
+rational and no spoke. (2) **Nothing spreads either.** 17 joins × 0.0185 rad =
+33.7°, so every join on the part sits in one narrow wedge. The joins are not
+marching round the part; they are barely moving.
+
+The two constraints are in direct conflict and that is worth stating as a
+constraint, not chasing as a bug: to spread N joins around the part you need a
+step near `2πr/N` = 6.8 mm/layer here, which is ~11 bead widths; to keep
+consecutive layers meeting you need it under about one bead. **On a short part
+you cannot have both.** Do not spend another night trying.
+
+Two things fall out that are worth more than the seam. **The joins alternate
+BORE / OUTWARD, dead regular**, because backtracking reverses the walk, so odd
+layers start at r = 5.30 and even layers at r = 19.70 — which is the first hard
+lead on "layers 1 and 3 crinkle, layer 2 is fine" below, since the crinklers are
+the ones starting in the tightest curvature at the bore. And **neither cluster
+is on the outer wall** (part radius 22.60), so whatever seam is visible on the
+outside of the part, these joins are not it.
+
+*Where the spoke idea DOES apply, kept because it will matter later:* on a part
+tall enough for the walk to wrap, `step/2π` being a low-order rational makes the
+joins land on a few rays with empty wedges between — radial spokes. The maker's
+`art/the-angle-game/` measures it by packing score (minimum centre-to-centre
+spacing, golden = 100): 144° (=2/5) → 8, 120° → 5, 90° → 6, 137.0° → 65,
+**137.508° → 100**, 137.7° → 66. Irrational, ideally most-irrational, is the
+cure. It is simply not this part's problem.
 
 The naive version of this is ALREADY TRIED AND WRONG, and the reason is in
 `slice_field.py:323`: rotating the *start angle* by the golden angle per layer

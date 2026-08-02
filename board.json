@@ -1,24 +1,25 @@
 {
-  "updated": "2026-08-02T13:05:00-07:00",
+  "updated": "2026-08-02T13:35:00-07:00",
   "iris_slot": {
-    "id": "seam-irrational",
-    "note": "reading the join step in slice_field.py; keeping the 0.6-bead bound, changing what the step IS"
+    "id": "clamp-first-layer",
+    "note": "measured it: constant speed, width swinging 0.597-0.848 on layer 0. clamping layer 0 alone and printing it."
   },
   "changed": [
-    "the coin came off the plate — printer is FINISH, bed clear",
-    "first layer measured: 0.598 mm at 0.28, F900. flow is FINE. not an extrusion problem.",
-    "my first measurement of it was wrong — skipped the arcs, which are 41% of that layer",
-    "poker_chip.py docstring said fluted; FLUTES = 0. fixed."
+    "the first layer is the WIDTH, not the speed — one F change in 2565 segments, but width swings 0.597→0.848 mm (2.12x the nozzle)",
+    "solid layers run UNCLAMPED (wmax=None); sparse layers are dead uniform. that's the split.",
+    "the seam is not a helix and not a spoke — measured. every join sits in a 33.7° wedge and nothing repeats for ~340 layers.",
+    "joins alternate bore (r=5.30) / outward (r=19.70) — first real lead on the crinkle",
+    "worst join is 0.645 mm, not the 0.45 the cairn claimed. stale number, fixed."
   ],
   "cards": [
     {
       "id": "seam-irrational",
-      "verb": "Make the join step irrational",
-      "where": "cursive/../examples/slice_field.py:352",
-      "band": "plastic",
-      "why": "The join walks by a constant angular step. Constant = a rational fraction of a turn = the marks land on a few rays with empty wedges between them. That is the diagonal seam, and it is the same object as the spokes in the maker's angle game (144° scores 8, 137.508° scores 100).",
-      "careful": "Rotating the START angle by the golden angle is ALREADY TRIED AND BROKE THE PART — it moves both ends of the curve, so consecutive layers stopped meeting: 1 travel became 18, worst join 0.00 → 39.48 mm. Do not scatter. Keep today's magnitude bound of 0.6 bead and change only what the step is.",
-      "done_when": "worst layer join stays ≤ 0.45 mm, one travel for the whole part, zero crossings"
+      "verb": "Seam: measured, and both theories are dead",
+      "where": "examples/join_map.py",
+      "band": "floor",
+      "why": "Not a helix and not a rational spoke. Every join lies in a 33.7° wedge and the pattern's period is ~340 layers, so an 18-layer part never repeats. The joins barely move. Spreading them needs ~11 bead widths per layer; keeping layers meeting needs under one. On a short part you cannot have both — that's a constraint, not a bug.",
+      "careful": "Neither join cluster is even on the outer wall (part radius 22.60, joins at 5.30 and 19.70). Whatever seam is visible from outside, these are not it. Don't spend a night here.",
+      "done_when": "left alone until a part is tall enough for the walk to wrap"
     },
     {
       "id": "coverage-floor",
@@ -40,12 +41,12 @@
     },
     {
       "id": "first-layer",
-      "verb": "Find out why the first layer breaks",
-      "where": "the part in Ivy's hand",
-      "band": "plastic",
-      "why": "Flow is measured and it is fine — 0.598 mm at 0.28, F900, same as every other layer and same as the chips. So it is not extrusion. Two things I can support from the file: brim_type = no_brim on a 39 mm coin with nothing anchoring it, and a first layer height of 0.28 where Bambu's own default is 0.2 — less squish into the plate, less grip.",
-      "careful": "I have not seen the part. Do not pick between those two from the armchair.",
-      "done_when": "we know which one it is"
+      "verb": "Clamp the first layer's bead width",
+      "where": "examples/slice_field.py:396",
+      "band": "live",
+      "why": "Ivy off the part: 'a piping bag… squeezing harder there.' She's right. Layer 0 runs at a constant F900 — ONE F change in 2565 segments — while commanded width swings 0.597 → 0.848 mm, 2.12x the 0.4 nozzle. Constant tip speed, 42% more plastic per mm. advance_widths gets wmax=None on solid layers, so only SPARSE layers are clamped; 16-19% of solid-layer bead runs over 0.62 while sparse layers are 100% under 0.603.",
+      "careful": "That breathing is what CLOSES GAPS. Clamping solid layers buys surface and costs coverage — the other open number. Do layer 0 ALONE first, where adhesion matters and coverage doesn't yet, and print it before touching layers 1 and 2. Flow rate is not the limit: 3.6 mm³/s against a 12 cap. It's geometric.",
+      "done_when": "a coin comes off the plate with a first layer that doesn't break"
     },
     {
       "id": "wavy-walls",
@@ -61,8 +62,8 @@
       "verb": "Diff an even and an odd layer",
       "where": "examples/ — new script",
       "band": "plastic",
-      "why": "Layers 1 and 3 crinkle, layer 2 does not. Alternating layers are the point-reversed ones so the alternation correlates — but widths ARE computed after the reversal, so that is not it. Undiagnosed. The move is dumb and direct: read what actually differs in the emitted G-code.",
-      "careful": "Sample the arcs. Half that file is G2/G3 and treating them as chords has lied twice already.",
+      "why": "Layers 1 and 3 crinkle, layer 2 doesn't. New lead, measured: because backtracking reverses the walk, odd layers START AT THE BORE (r = 5.30 mm, tightest curvature in the part) and even layers start at the outward end (r = 19.70). The alternation Ivy saw maps onto WHERE the join lands, not onto the point-reversal itself.",
+      "careful": "Sample the arcs — half that file is G2/G3 and treating them as chords has lied twice. And check the layer numbering before matching her 1/2/3 to the file's 0/1/2.",
       "done_when": "one named difference between an even and an odd layer"
     },
     {
