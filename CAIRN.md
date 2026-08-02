@@ -77,15 +77,22 @@ Useful flags: `--density`, `--gradual N`, `--gradual-step 2.0|1.5`,
 
 ## Where it stands, measured
 
+**Re-measured Aug 2 2026 on `coin_v1.stl` at `--density 0.15 --gradual 3
+--gradual-step 2.0`, and this table was overstating three of its own numbers.
+Two of the five invariants below are being VIOLATED right now.** Every figure
+here is re-runnable with the commands above; if one disagrees, trust the script
+and correct this table rather than the other way round.
+
 | | |
 |---|---|
-| continuity | 100.0%, 0 pen lifts, 0 travel over the part |
-| crossings | **0** — not "0 real", zero |
-| outer wall | 100.00% complete, 0.00 mm break, every layer |
-| sparse layer support | 100% (backtracking) |
+| continuity | 100.0%, 0 pen lifts, 0 travel over the part ✓ |
+| crossings | **0** — not "0 real", zero ✓ |
+| outer wall | ⚠ **99.53%**, longest break **0.60 mm**, on layer 17 (and 99.96% / 0.05 mm on layer 12). The "100.00%, every layer" this line used to claim is FALSE on the current code — identical break in the older `coin_g2.0`, so it is not a fresh regression, it was simply never re-measured. **Invariant 2 is broken.** |
+| sparse layer support | ⚠ worst layer **51.6%** (L11–L12), not the 100% claimed. Solid layers do sit at 100%. |
 | peak volumetric | 12.5 mm³/s against the profile's declared 12 |
-| min segment | 0.066 mm — no degenerate moves |
-| layer joins | **0.645 mm** worst on `coin_g2.0` (Aug 2, `join_map.py`), no direction reversals. The 0.45 mm this line used to claim was measured on an older file; do not quote it. |
+| min segment | 0.066 mm — no degenerate moves ✓ |
+| layer joins | **0.645 mm** worst (`join_map.py`), no direction reversals. The 0.45 mm this line used to claim was measured on an older file; do not quote it. |
+| first-layer width | **0.600 mm, 100% of the layer**, since layer 0 was clamped — was 0.597–0.848 (2.12x nozzle). See the first-layer entry under Open problems. |
 
 ## The architecture, and why each piece exists
 

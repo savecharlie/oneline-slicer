@@ -393,8 +393,29 @@ def main():
         # filled. On a sparse layer the passes are deliberately far apart, so
         # chasing that gap just spends plastic -- it clamped to 0.870 mm, more
         # than twice the nozzle, to fill space that is supposed to be empty.
+        #
+        # AND THE FIRST LAYER IS CLAMPED TOO, whether or not it is solid.
+        # Ivy, reading the breaks off the plastic: *"a piping bag that's... not
+        # going back on itself, but slowing maybe? And then speeding up. Causing
+        # beads that go from small at both ends to fat in the middle of the
+        # bead. Perhaps we're squeezing harder there?"* Right about the squeeze;
+        # the cause is sharper than the guess. Measured on coin_g2.0: layer 0
+        # has ONE F change in 2565 extruding segments -- the speed never varies
+        # at all -- while commanded width swings 0.597 to 0.848 mm, 2.12x the
+        # 0.4 nozzle. Constant tip speed, 42% more plastic per millimetre, so it
+        # has nowhere to go but up: fat in the middle of a bead, thin at both
+        # ends, which is exactly what she was looking at.
+        #
+        # Share of bead length over 0.62 mm was 16 / 18 / 19% on the three solid
+        # layers against 0% on every sparse one, because `wmax` was clamping
+        # sparse only. The layer stuck to the plate was the least protected.
+        #
+        # Layer 0 ALONE, on purpose: the breathing is what closes gaps, so this
+        # buys surface and costs coverage. On the first layer adhesion is the
+        # whole job and coverage is not yet, so the trade is free here and is
+        # NOT free on layers 1 and 2. Measure those separately before touching.
         ws = F.advance_widths(c, w, layer, nominal=sp,
-                              wmax=None if is_solid else w)
+                              wmax=None if (is_solid and li > 0) else w)
         # A WALL IS ONE WIDTH. `advance_widths` sets every bead from the real
         # gap to its neighbour, which is right in the fill -- it closes gaps
         # nobody sees -- and wrong on a surface, where the width IS what you
