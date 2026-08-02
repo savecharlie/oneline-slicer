@@ -349,7 +349,7 @@ def main():
                     help="fan on layer 1 (adhesion)")
     ap.add_argument("--fan-bridge", type=int, default=255,
                     help="fan on the first solid layer over sparse infill")
-    ap.add_argument("--first-flow", type=float, default=1.0,
+    ap.add_argument("--first-flow", type=float, default=1.14,
                     help="flow multiplier on layer 1")
     ap.add_argument("--ref", default=REF)
     a = ap.parse_args()
@@ -526,10 +526,34 @@ def main():
         ws = np.array([w if "wall" in roles[min(k, len(roles) - 1)].lower()
                        else ws[k] for k in range(len(ws))], float)
         if li == 0 and a.first_flow != 1.0:
-            # The disconnected bottom was never under-extrusion. Ivy, second
-            # look: "Don't need a fatter line there. it's the it stops
-            # extruding in stutters because of how we sliced it." She was
-            # right -- see MIN_SEG below. Off by default; kept as a knob.
+            # WELD SIDEWAYS, BECAUSE SIDEWAYS IS ALL THERE IS.
+            #
+            # Ivy: *"Why can't we just print like we're welding sideways instead
+            # of acting like we're not?"* That is the whole bug, named.
+            #
+            # `advance_widths` targets `gap + layer*(1 - pi/4)` -- the width at
+            # which a rounded bead just TOUCHES its neighbour. That model is
+            # correct everywhere the bead also welds DOWNWARD into the layer
+            # below, which is most of a part and is why the top surface comes out
+            # a clean spiral. On layer 0 there is no downward. It is laid on
+            # glass, the only bond it can make is lateral, and we were still
+            # sizing it with a formula that budgets for a bond it cannot make.
+            #
+            # Measured, and this is what makes it certain the path is not at
+            # fault: layer 0 and the top layer have the SAME toolpath --
+            # spacing 0.535 vs 0.534 mm, three decimals apart -- and the top
+            # comes out a mirror while the bottom scales. Same geometry, one
+            # substrate, no substrate.
+            #
+            # At nominal the first layer gets 0.600 mm of bead on 0.535 mm of
+            # spacing: 0.065 mm of overlap, 11%, which is a kiss, not a weld.
+            # 1.14 puts it at 0.684 mm -- 0.149 mm of overlap, 22% -- so
+            # adjacent beads are pressed into each other hard enough to fuse
+            # into a sheet instead of sitting side by side as separate lenses.
+            # That IS the fish scale: beads that never merged.
+            #
+            # Volumetric stays cheap: 0.684 x 0.28 x 15 mm/s = 2.9 mm3/s against
+            # a 12 cap. The constraint here was never flow, it is geometry.
             ws = ws * a.first_flow
 
         g.extend(["; CHANGE_LAYER", f"; Z_HEIGHT: {z - lo[2]:.2f}",
