@@ -38,6 +38,8 @@ is not implemented here either, but it is the cheapest win available once the
 per-layer search works, because adjacent layers are nearly identical and a
 solved layer is a near-solution for its neighbour.
 """
+import math
+
 import numpy as np
 
 
@@ -168,6 +170,19 @@ def eat(board, start=None, prefer_straight=True):
     m[j, i] = False
     path = [(i, j)]
     heading = None
+    # DIAGONALS CAN CROSS EVEN WHEN THE CELLS ARE DISTINCT.
+    #
+    # Ivy, watching the 3D viewer: "it's crossing itself." She is right, and
+    # the grid rule was never enough. On an 8-connected board a move from
+    # (i,j) to (i+1,j+1) and a later move from (i+1,j) to (i,j+1) touch four
+    # DIFFERENT cells -- so "never re-enter a cell" is satisfied -- and the two
+    # segments cross in the middle of the square anyway. That is the snake
+    # going through its own body, which is the one rule it has, and the bead
+    # laid on top of a bead.
+    #
+    # So the occupancy has to be edges, not just cells: record the diagonal of
+    # each square that has been used, and refuse the one that would cut it.
+    diag = set()
 
     def free(i, j):
         n = 0
@@ -183,6 +198,12 @@ def eat(board, start=None, prefer_straight=True):
             a, b = i + di, j + dj
             if not (0 <= a < nx and 0 <= b < ny) or not m[b, a]:
                 continue
+            if di and dj:
+                # the square this diagonal cuts across, and the other diagonal
+                # of that same square -- if it is taken, these two cross
+                sq = (min(i, a), min(j, b))
+                if (sq, -di * dj) in diag:
+                    continue
             straight = (heading == (di, dj))
             # Warnsdorff: go where the fewest options remain, so the snake
             # eats the edges of the food and never walls itself off
@@ -197,7 +218,10 @@ def eat(board, start=None, prefer_straight=True):
                 best = (key, (a, b), (di, dj))
         if best is None:
             break
-        _, (i, j), heading = best
+        _, (na, nb), heading = best
+        if heading[0] and heading[1]:
+            diag.add(((min(i, na), min(j, nb)), heading[0] * heading[1]))
+        i, j = na, nb
         m[j, i] = False
         path.append((i, j))
 
@@ -322,3 +346,262 @@ def arcness(xy):
     ang = np.degrees(np.arccos(c))
     return dict(mean_turn=float(ang.mean()),
                 jerk=float(np.abs(np.diff(ang)).mean()))
+
+
+# ---------------------------------------------------------------------------
+# CURVE SNAKE: no angles at all, only arcs
+# ---------------------------------------------------------------------------
+#
+# Ivy: *"what happens if you don't let them turn at angles and have to use
+# circles or other curves to move?"*
+#
+# This is the physically honest version. A nozzle cannot corner -- every
+# "angle" in a grid path is a fiction the motion planner pays for by braking to
+# a near stop. Give the snake a HEADING instead of a set of neighbours, and let
+# each move be an arc of bounded curvature, and the corner cost stops being a
+# penalty term and becomes a CONSTRAINT: every point of the resulting path is
+# drivable at full speed by construction.
+#
+# It also removes boustrophedon from the search space entirely. A zigzag needs
+# a 180-degree reversal at the end of every row and a minimum turning radius
+# forbids it, so whatever this finds, it will not be that.
+
+def curve_eat(board, r_min, step=None, start=None, headings=64, kappas=5,
+              lookahead=True):
+    """Eat the board using only arcs of radius >= `r_min`.
+
+    State is (x, y, heading). Each move is an arc of length `step` whose
+    curvature is one of `kappas` values in [-1/r_min, +1/r_min] -- straight in
+    the middle, hardest legal turn at the ends. A move is refused if it leaves
+    the region or crosses the path already laid, which is the same body rule as
+    the grid snake but enforced on real geometry rather than cells.
+    """
+    from shapely.geometry import LineString, Point
+    from shapely.strtree import STRtree
+
+    sp = board.spacing
+    step = step or sp
+    m = board.mask.copy()
+    ny, nx = m.shape
+
+    def cell(x, y):
+        i = int((x - board.x0) / sp)
+        j = int((y - board.y0) / sp)
+        return i, j
+
+    if start is None:
+        idx = np.argwhere(m)
+        if not len(idx):
+            return [], 0
+        c = idx.mean(axis=0)
+        j, i = idx[np.argmin(((idx - c) ** 2).sum(1))]
+    else:
+        j, i = start
+    x, y = board.xy(int(i), int(j))
+    th = 0.0
+
+    ks = np.linspace(-1.0 / r_min, 1.0 / r_min, kappas)
+    pts = [(x, y)]
+    laid = []
+    eaten = 0
+    if 0 <= i < nx and 0 <= j < ny and m[j, i]:
+        m[j, i] = False
+        eaten += 1
+
+    while True:
+        best = None
+        for k in ks:
+            # integrate the arc
+            n = max(3, int(step / (sp * 0.5)))
+            xs, ys, tt = [], [], th
+            cx, cy = x, y
+            for _ in range(n):
+                tt += k * (step / n)
+                cx += math.cos(tt) * (step / n)
+                cy += math.sin(tt) * (step / n)
+                xs.append(cx)
+                ys.append(cy)
+            seg = LineString(list(zip([x] + xs, [y] + ys)))
+            # off the board?
+            ci, cj = cell(xs[-1], ys[-1])
+            if not (0 <= ci < nx and 0 <= cj < ny):
+                continue
+            # would it cross the body? ignore the last little bit we just laid
+            if len(laid) > 3 and any(seg.crosses(s) for s in laid[:-3]):
+                continue
+            gain = 0
+            for px, py in zip(xs, ys):
+                a, b = cell(px, py)
+                if 0 <= a < nx and 0 <= b < ny and m[b, a]:
+                    gain += 1
+            if gain == 0 and not lookahead:
+                continue
+            # prefer the arc that eats most, then the gentlest curvature
+            key = (-gain, abs(k))
+            if best is None or key < best[0]:
+                best = (key, xs, ys, tt, k)
+        if best is None or best[0][0] == 0:
+            break
+        _, xs, ys, tt, _k = best
+        for px, py in zip(xs, ys):
+            a, b = cell(px, py)
+            if 0 <= a < nx and 0 <= b < ny and m[b, a]:
+                m[b, a] = False
+                eaten += 1
+        laid.append(LineString([(x, y)] + list(zip(xs, ys))))
+        pts.extend(zip(xs, ys))
+        x, y, th = xs[-1], ys[-1], tt
+        if len(pts) > 60000:
+            break
+
+    return np.array(pts, float), eaten
+
+
+# ---------------------------------------------------------------------------
+# MCTS
+# ---------------------------------------------------------------------------
+#
+# Ivy, twice: *"mcts might be the ticket"*, then *"Use mcts like i said"*.
+#
+# She was right and I spent eleven greedy patches proving it. Every one traded
+# a defect for another: fix the handover and coverage collapses, fix coverage
+# and it crosses, mark the seam off the board and it strands a third of the
+# layer. Greedy commits and cannot back up, and every constraint that matters
+# here -- end beside the other wall, end where the next layer starts, never
+# cross -- is a constraint on the WHOLE path, which a one-step rule cannot see.
+#
+# So: search. At each step, try every legal move and play the game out from it
+# several times with a cheap policy; keep the move whose playouts ate most.
+# That is rollout-based MCTS, and for self-avoiding path problems it is the
+# method that works (the same family that holds the records on Morpion
+# Solitaire and snake-in-the-box). A tree with UCT can go on top of exactly
+# this; the value network Ivy wants replaces the rollout when it is trained.
+#
+# The reward is not just cells. A path that eats everything and finishes on the
+# wrong side of the part is useless, because the next thing has to get there.
+# So reaching the goal is worth real cells, and the search will happily give up
+# a few to arrive in the right place.
+
+def _legal_moves(m, diag, i, j, nx, ny, heading=None, max_bend=1):
+    """Legal moves, and by default the snake may only CURVE.
+
+    Ivy: *"and force it to curve dammit."*
+
+    `max_bend` is how many 45-degree steps the heading may change in one move.
+    At 1 the snake can go straight or bend 45 and nothing else -- no right
+    angles, no 135-degree flicks, no reversals. That is not a preference term
+    it can trade away, it is the move set: a path built from these is drivable
+    without ever braking for a corner.
+
+    I tried this as a soft preference earlier and it cost a quarter of the
+    layer, which is why it is a CONSTRAINT here and the search is what finds a
+    way to live with it.
+    """
+    out = []
+    hi = STEPS.index(heading) if heading in STEPS else None
+    for k, (di, dj) in enumerate(STEPS):
+        if hi is not None and max_bend is not None:
+            turn = min((k - hi) % 8, (hi - k) % 8)
+            if turn > max_bend:
+                continue
+        a, b = i + di, j + dj
+        if not (0 <= a < nx and 0 <= b < ny) or not m[b, a]:
+            continue
+        if di and dj and ((min(i, a), min(j, b)), -di * dj) in diag:
+            continue
+        out.append((di, dj, a, b))
+    return out
+
+
+def _rollout(m, diag, i, j, nx, ny, rng, goal, limit, heading=None,
+             max_bend=1):
+    """Cheap playout: Warnsdorff with noise, curving only.
+
+    It does NOT steer toward the goal. A first version added a distance-to-goal
+    term to every step and the snake simply beelined there and stopped -- 8.8%
+    of the layer. Where it finishes is scored ONCE, at the end; how it walks is
+    about eating. Aiming at every step is not the same as arriving.
+    """
+    m = m.copy()
+    diag = set(diag)
+    ate = 0
+    for _ in range(limit):
+        mv = _legal_moves(m, diag, i, j, nx, ny, heading, max_bend)
+        if not mv:
+            break
+        if len(mv) > 1:
+            deg = [len(_legal_moves(m, diag, a, b, nx, ny, (di, dj), max_bend))
+                   for di, dj, a, b in mv]
+            k = int(np.argmin(deg)) if rng.random() > 0.15 else int(rng.integers(len(mv)))
+        else:
+            k = 0
+        di, dj, a, b = mv[k]
+        if di and dj:
+            diag.add(((min(i, a), min(j, b)), di * dj))
+        i, j, heading = a, b, (di, dj)
+        m[b, a] = False
+        ate += 1
+    return ate, (j, i)
+
+
+def mcts_eat(board, start, goal=None, sims=6, seed=0, goal_bonus=None,
+             goal_tol=2.0, max_bend=1):
+    """Self-avoiding eater with lookahead. Start fixed, goal preferred.
+
+    `goal` is a (j, i) cell the path should FINISH on or beside -- the handover
+    to the next wall family, or the point the next layer begins at. It is worth
+    `goal_bonus` cells to the search, so it will trade a little coverage to
+    arrive in the right place, which is exactly the trade greedy could not make.
+    """
+    rng = np.random.default_rng(seed)
+    m = board.mask.copy()
+    ny, nx = m.shape
+    j, i = start
+    if not m[j, i]:
+        return [], 0
+    m[j, i] = False
+    diag = set()
+    path = [(i, j)]
+    budget = int(m.sum()) + 8
+    heading = None
+    # arriving is worth a slice of the layer, not the whole layer. At 400 the
+    # bonus dwarfed every cell and the search just walked to the goal.
+    if goal_bonus is None:
+        goal_bonus = 0.15 * board.total
+
+    while True:
+        mv = _legal_moves(m, diag, i, j, nx, ny, heading, max_bend)
+        if not mv:
+            break
+        if len(mv) == 1:
+            di, dj, a, b = mv[0]
+        else:
+            best, bk = None, 0
+            for k, (di, dj, a, b) in enumerate(mv):
+                m2 = m.copy()
+                m2[b, a] = False
+                d2 = set(diag)
+                if di and dj:
+                    d2.add(((min(i, a), min(j, b)), di * dj))
+                tot = 0.0
+                for s in range(sims):
+                    ate, end = _rollout(m2, d2, a, b, nx, ny, rng, goal, budget,
+                                        (di, dj), max_bend)
+                    sc = ate + 1
+                    if goal is not None:
+                        dist = abs(end[0] - goal[0]) + abs(end[1] - goal[1])
+                        if dist <= goal_tol:
+                            sc += goal_bonus
+                        else:
+                            sc -= min(dist, 60)
+                    tot += sc
+                if best is None or tot > best:
+                    best, bk = tot, k
+            di, dj, a, b = mv[bk]
+        if di and dj:
+            diag.add(((min(i, a), min(j, b)), di * dj))
+        i, j, heading = a, b, (di, dj)
+        m[b, a] = False
+        path.append((i, j))
+
+    return path, int(board.mask.sum() - m.sum())
