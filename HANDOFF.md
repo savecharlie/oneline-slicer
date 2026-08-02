@@ -156,6 +156,32 @@ from the odd pair.
 That Orca row is the first like-for-like baseline this project has ever had for
 the thing it is named after. It belongs in `DISCUSSION.md`.
 
+## Tried and REVERTED: the top surface joining the walk (Aug 1)
+
+Layer 17 is 3 beads because the top surface is emitted in its own block outside
+the router. Moving it into the walk as an `atomic` path looks obviously right --
+`atomic` exists precisely to hand the router something it must keep whole and
+in order, and the solid skin already goes through it that way.
+
+It made every other layer perfect and ruined the one that matters:
+
+    layers 0-13, 15, 16    99.x% -> 100.0% continuity
+    layer 17               99.x% ->  69.5%, with 1,575 mm of RETRACE
+    beads on 17                3 -> 2
+
+1,575 mm of dry dragging across the face you look at is worse than the two extra
+beads it bought. **The acceptance test caught it** -- the continuity check added
+the same day failed at 94.7% against its 95% floor.
+
+WHY, so the next attempt starts from here: with one-wall-top there is only one
+wall loop on a top layer, so the graph is a couple of even loops plus ONE long
+atomic edge. That edge's two ends are odd, and connecting it to a loop makes two
+more -- four odd nodes, and the matching pays for them by duplicating a path the
+length of the top surface. The dearest-pair trail only spares one of the two
+pairs. Fixing this properly means the connectors must land so that the top
+edge's own ends ARE the trail's ends; splitting at closest approach is not
+enough on its own.
+
 ## Lessons that cost hours
 
 - **Measure the property you are CLAIMING, not the one that is easy.** Four
