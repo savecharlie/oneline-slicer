@@ -291,7 +291,7 @@ def rings_at(t, ts, origin, pitch):
 def one_line(region, w, spacing, pitch=0.08, angle=0.0,
              wall_loops=3, density=1.0, outward=False, blend=True,
              hop_after=1e9, inherited=None, offset_field=False,
-             anchor_levels=True, wall_ease=3.0):
+             anchor_levels=True, wall_ease=0.0):
     """The whole layer as ONE curve, walls exact, via the field.
 
     The rings are already a clean nested family -- one contour per level, one
@@ -535,6 +535,32 @@ def one_line(region, w, spacing, pitch=0.08, angle=0.0,
             # they land in fill, where a remainder is invisible, which is the
             # thing she has said all day: the waves go in the infill, not the
             # walls.
+            #
+            # *** MEASURED, AND IT BREAKS THE ZERO-CROSSINGS INVARIANT.
+            #     DEFAULT OFF (`wall_ease=0.0`). ***
+            #
+            #     wall_ease 0.0 (linear)   0 crossings   bore lapped ~180 deg
+            #     wall_ease 1.5            6 crossings
+            #     wall_ease 2.0            9 crossings
+            #     wall_ease 3.0            9 crossings   lapped arc down to ~45 deg
+            #
+            # It WORKS at what it was built for -- at 3.0 the sectors that used
+            # to sit 0.58-0.93 mm off the bore moved out to 1.12-1.77 mm, and
+            # the lapped arc shrank from about 180 degrees to about 45. It is
+            # not a tuning failure either; every non-zero value crosses.
+            #
+            # The reason is structural. Easing does not remove drift, it
+            # REDISTRIBUTES it: holding near ring `a` for most of the turn means
+            # the rest of the turn has to move faster, and that fast swing
+            # sweeps across passes already laid. Crossings lose, always -- they
+            # are what makes it not cursive.
+            #
+            # The untried idea, which does not have this problem: converge onto
+            # the wall over TWO revolutions at half a bead each, instead of one
+            # revolution eased. Every part of every turn stays slow, so nothing
+            # sweeps. It costs one extra ring near the wall and needs the ring
+            # ladder to know about it, so it is a real piece of work, not a
+            # knob.
             uu = u
             if wall_ease and wall_ease > 1.0:
                 if k == 0:
