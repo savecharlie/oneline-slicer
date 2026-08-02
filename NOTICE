@@ -69,3 +69,66 @@ oneline/bridge.py
     <- src/libslic3r/BridgeDetector.cpp (detect_angle, the candidate-angle
        sweep). The scoring differs deliberately: theirs counts lines anchored
        at both ENDS, ours minimises the longest unsupported SPAN.
+
+--------------------------------------------------------------------------
+ORIGINAL WORK — Ivy Jarvis and Iris
+--------------------------------------------------------------------------
+
+The files below are ORIGINAL. They were written for this project from
+published research and from scratch. Nothing in them is ported from
+OrcaSlicer, PrusaSlicer, Slic3r or CuraEngine, and they carry no code from any
+AGPL source. This matters: it is the part of the project that could be
+separated and licensed differently, and the separation is only credible if it
+is stated precisely and kept true.
+
+  cursive/fill/field.py       the field between the walls. t = d_wall /
+                              (d_wall + d_other); its level sets are the
+                              toolpath. Original.
+  cursive/fill/spiralize.py   walls spiralled into the fill so nothing closes
+                              and nothing has to be sewn. Original.
+  cursive/fill/hcycle.py      spanning-tree covering (Gabriely & Rimon 2001),
+                              implemented from the paper. Not ported.
+  cursive/fill/chain.py       2-opt loop merging with crossing rejection.
+  cursive/fill/zigzag.py      connected zigzag with adaptive rows.
+  cursive/fill/ladder.py      complete-ring ordering.
+  examples/slice_field.py     the slicer: skirt, shells, gradual infill,
+                              cooling, per-feature speeds, volumetric limiting.
+  examples/noodle.py          the 3D bead viewer.
+  examples/verify_emitted.py  crossing and support measurement on emitted
+  examples/verify_gcode.py    G-code, arcs sampled.
+  examples/continuity.py      the continuity metric.
+  examples/wall_complete.py   wall-completeness measurement.
+
+Research these implement, none of it copied:
+
+  Gabriely & Rimon, Spanning-tree based coverage of continuous areas by a
+    mobile robot, Annals of Mathematics and AI 31 (2001)
+  Zhao et al., Connected Fermat Spirals for Layered Fabrication,
+    SIGGRAPH 2016
+  Bedel, Coudert-Osmont, Martinez, Nishat, Whitesides, Lefebvre,
+    Closed space-filling curves with controlled orientation for 3D printing,
+    Eurographics 2022
+  Gopi & Eppstein, Single-strip triangulation of manifolds of arbitrary
+    topology, 2004
+
+--------------------------------------------------------------------------
+WHAT WOULD HAVE TO BE REPLACED TO SEPARATE THE ORIGINAL WORK
+--------------------------------------------------------------------------
+
+The field pipeline (`examples/slice_field.py` -> `cursive/fill/field.py`)
+touches only these ported helpers. Reimplementing them is the whole of the
+work required to make the original slicer independent of any AGPL source:
+
+  _e_per_mm      filament per mm of path, from Slic3r's Flow::mm3_per_mm
+  bead_spacing   how far a bead advances, same source
+  _simplify      Douglas-Peucker
+  _arcs          circle fitting and the G2/G3 guards
+  ACCEL          per-feature acceleration values read off an Orca slice
+
+The first two are formulas; the third is a textbook algorithm; the fourth is
+ours in substance but lives in a ported file; the fifth is measured data, not
+code. None is hard to replace. Nothing else in the field pipeline is ported.
+
+Stated plainly so nobody has to take it on trust: as it stands TODAY the whole
+project is AGPL-3.0, because those helpers are in the import path. That is the
+correct licence for what is here now.

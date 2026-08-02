@@ -1,0 +1,688 @@
+#!/usr/bin/env python3
+"""The slicer. Skirt, shells, sparse infill, exact walls -- one bead throughout.
+
+Ivy: *"this is cursive. i see you've thrown out the rest of the program though.
+my skirt. The infill"*
+
+Both true of `coin_field.py`, which was an example and not a program: no skirt
+at all, and every layer 100% solid concentric, which is not infill -- it is a
+solid part. This is the program.
+
+    skirt      P.skirt_lead_in -- already Ivy's design: the skirt IS the start
+               of the part's bead, and it begins at the FRONT so it stands
+               between the purge line and the part and catches the strings
+    shells     top and bottom layers solid, the rest sparse
+    infill     the same field, with the level schedule thinned: the first few
+               levels one bead apart (the walls, exact), the rest at
+               bead/density. Same single curve; only the interior thins.
+    walls      exact polygon offsets at both ends of the curve, never rasterised
+    beads      width set per point from the local field width, so where the
+               passes spread the bead widens to meet them
+
+Everything is measured on the emitted G-code by `continuity.py` and
+`wall_complete.py` rather than asserted here.
+
+KNOWN GAP, stated rather than buried: the solid/sparse choice is made per
+LAYER, not per region. A layer that is partly a top surface and partly interior
+-- a step, a shelf, the underside of an overhang -- gets treated as solid
+throughout. `fill/dispatch.py` already tags regions properly (top, bottom,
+internal solid, sparse); joining differently-filled REGIONS inside one layer
+without breaking the stroke is the next piece, and it is not done.
+"""
+import argparse
+import pathlib
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+
+import numpy as np                                          # noqa: E402
+import trimesh                                              # noqa: E402
+
+from cursive import machine, path as P                      # noqa: E402
+from cursive.emit import centre_on_bed                      # noqa: E402
+import math                                                 # noqa: E402
+
+from cursive.emit_route import (ACCEL, ARC_TOL, _arcs,        # noqa: E402
+                                _e_per_mm, _simplify)
+from cursive.fill import field as F                         # noqa: E402
+from cursive.fill.base import bead_spacing                  # noqa: E402
+
+REF = "/home/ivy/Desktop/stargate/3D_Models/trilat/trilat_disc_end_791_oneline.gcode"
+TOL = 0.004
+#: Moves shorter than this are folded into the next one.
+#:
+#: Ivy off the print: *"it stops extruding in stutters because of how we sliced
+#: it. Only the bottom does this."* Measured, and only the bottom does: layer 0
+#: carried 181 moves under 0.05 mm where every other layer carried exactly 1.
+#: They come from the skirt, which was emitted straight off a buffered polygon
+#: with no simplification. At the first layer's 15 mm/s a 0.05 mm move is three
+#: milliseconds; a run of them is a command rate no planner will keep up with,
+#: and what comes out is a stutter in the bead.
+MIN_SEG = 0.02
+
+
+def simplify_off_walls(curve, walls, keep, tol):
+    """Simplify the interior; leave anything touching a wall exact.
+
+    Douglas-Peucker is what introduces crossings -- it pulls two nearly-tangent
+    passes into each other -- and `trim` is what removes them. But trim must
+    not cut near a wall (it deleted one), so a crossing made by simplification
+    ON a wall has nothing to clean it up: 5 of them survived. The answer is not
+    to make them and then defend the wall from the repair. Simplify at zero
+    tolerance wherever the curve is within a bead of a surface, and at the
+    working tolerance everywhere else.
+    """
+    from shapely.geometry import Point
+
+    c = np.asarray(curve, float)
+    if len(c) < 4:
+        return c
+    near = np.array([walls.distance(Point(*p)) < keep for p in c])
+    out, i = [], 0
+    n = len(c)
+    while i < n:
+        j = i
+        while j < n and near[j] == near[i]:
+            j += 1
+        run = c[i:min(j + 1, n)]
+        if len(run) >= 2:
+            piece = _simplify(run, 0.0 if near[i] else tol)
+            out.append(piece if not out else piece[1:])
+        i = j
+    return np.vstack(out) if out else c
+
+
+def classify(curve, walls, w, sp, wall_loops, is_solid, is_top):
+    """Tag every point of the stroke with the feature it belongs to.
+
+    The stroke is one curve, but it is not one FEATURE: it starts on the outer
+    wall, passes through the inner walls, and spends the rest of its length in
+    fill. Emitting `; FEATURE: Outer wall` over the lot -- which is what this
+    did -- means the preview lies, and worse, everything runs at the outer
+    wall's speed and acceleration. A coin's sparse infill was printing at
+    40 mm/s because that is what an outer wall wants.
+
+    Distance to the exact wall contours is the whole classifier: the first bead
+    IS the wall, the next `wall_loops - 1` are inner walls, past that it is
+    fill, and which kind of fill the layer already knows.
+    """
+    from shapely.geometry import Point
+
+    d = np.array([walls.distance(Point(*p)) for p in curve])
+    fill = ("Top surface" if is_top else
+            "Internal solid infill" if is_solid else "Sparse infill")
+    out = np.where(d < sp * 0.5, "Outer wall",
+                   np.where(d < sp * (wall_loops - 0.5), "Inner wall", fill))
+    return list(out)
+
+
+#: speed (mm/s) and acceleration per feature, taken from the machine profile
+#: and Orca's own accelerations rather than one number for everything
+def feature_speed(name, s):
+    return {"Outer wall": s["outer_speed"],
+            "Inner wall": s.get("inner_speed") or s["outer_speed"],
+            "Top surface": s.get("top_speed") or s["outer_speed"],
+            "Internal solid infill": s.get("solid_speed") or s["outer_speed"],
+            "Sparse infill": s.get("sparse_speed") or s["outer_speed"],
+            "Skirt": s["outer_speed"]}.get(name, s["outer_speed"])
+
+
+def feature_accel(name):
+    return {"Outer wall": ACCEL["wall"], "Inner wall": ACCEL["inner"],
+            "Top surface": ACCEL["top"],
+            "Internal solid infill": ACCEL["solid"],
+            "Sparse infill": ACCEL["infill"],
+            "Skirt": ACCEL["skirt"]}.get(name, ACCEL["wall"])
+
+
+def _wall_rings(reg, w):
+    """The exact wall contours -- the surfaces `trim` must never cut."""
+    off = reg.buffer(-w * 0.5, join_style=2, mitre_limit=4.0)
+    gs = ([off] if off.geom_type == "Polygon"
+          else [q for q in getattr(off, "geoms", [])
+                if q.geom_type == "Polygon"])
+    out = []
+    for q in gs:
+        out.append(q.exterior)
+        out.extend(q.interiors)
+    return out
+
+
+def solid_layer(regions, li, top_shell, bottom_shell):
+    """Is this layer a shell? Air within the shell distance above or below."""
+    n = len(regions)
+    if li < bottom_shell or li >= n - top_shell:
+        return True
+    here = regions[li]
+    if here is None or here.is_empty:
+        return True
+    for k in range(1, top_shell + 1):
+        j = li + k
+        if j >= n or regions[j] is None or regions[j].is_empty:
+            return True
+        if not regions[j].buffer(1e-6).contains(here):
+            return True
+    for k in range(1, bottom_shell + 1):
+        j = li - k
+        if j < 0 or regions[j] is None or regions[j].is_empty:
+            return True
+        if not regions[j].buffer(1e-6).contains(here):
+            return True
+    return False
+
+
+def retime(header, body, st, layer_h, height):
+    """Rewrite the header's time and size lines to describe THIS print.
+
+    `machine.learn` lifts the header off a reference file so the machine gets
+    its own start-up sequence back verbatim -- which is right for the G-code and
+    wrong for the metadata, because the reference's
+
+        ; model printing time: 9h 15m 3s
+
+    comes along with it. The printer believes that line. It is why a coin that
+    holds 39 metres of motion reported 555 minutes remaining and sat at 1%: the
+    progress bar was reporting a different print entirely, from a different day.
+
+    Time is summed straight off the emitted moves at their own feedrates. It
+    ignores acceleration, so it reads a little short on a part with many
+    corners -- stated here rather than dressed up as exact.
+    """
+    import re
+
+    x = y = None
+    f = 3600.0
+    secs = 0.0
+    first = 0.0
+    layers = 0
+    for ln in body:
+        if ln.startswith("; CHANGE_LAYER"):
+            layers += 1
+            if layers == 2:
+                first = secs
+            continue
+        if not ln.startswith("G1"):
+            continue
+        m = re.search(r"F([\d.]+)", ln)
+        if m:
+            f = float(m.group(1))
+        mx = re.search(r"X(-?[\d.]+)", ln)
+        my = re.search(r"Y(-?[\d.]+)", ln)
+        if mx and my:
+            nx, ny = float(mx.group(1)), float(my.group(1))
+            if x is not None:
+                secs += float(np.hypot(nx - x, ny - y)) / max(f / 60.0, 1e-6)
+            x, y = nx, ny
+    if not first:
+        first = secs
+
+    def hms(t):
+        t = int(round(t))
+        h, r = divmod(t, 3600)
+        mn, sc = divmod(r, 60)
+        return (f"{h}h {mn}m {sc}s" if h else
+                (f"{mn}m {sc}s" if mn else f"{sc}s"))
+
+    out = []
+    for ln in header:
+        if ln.startswith("; model printing time:"):
+            ln = (f"; model printing time: {hms(secs)}; "
+                  f"total estimated time: {hms(secs * 1.05)}")
+        elif ln.startswith("; estimated first layer printing time"):
+            ln = ("; estimated first layer printing time (normal mode) = "
+                  + hms(first))
+        elif ln.startswith("; total layer number:"):
+            ln = f"; total layer number: {st['layers']}"
+        elif ln.startswith("; max_z_height:"):
+            ln = f"; max_z_height: {height:.2f}"
+        out.append(ln)
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("stl")
+    ap.add_argument("-o", "--out", required=True)
+    ap.add_argument("--density", type=float, default=0.15)
+    ap.add_argument("--walls", type=int, default=3)
+    ap.add_argument("--top", type=int, default=4)
+    ap.add_argument("--bottom", type=int, default=3)
+    ap.add_argument("--skirt", type=int, default=2)
+    ap.add_argument("--skirt-gap", type=float, default=2.0)
+    ap.add_argument("--max-vol", type=float, default=12.0,
+                    help="mm^3/s the hotend can melt; speeds are capped to it")
+    ap.add_argument("--gradual-step", type=float, default=2.0,
+                    help="density multiplier per gradual layer (2.0 doubles; "
+                         "1.5 is gentler, so a new pass lands nearer the one "
+                         "already beside it and bridges less)")
+    ap.add_argument("--gradual", type=int, default=2,
+                    help="sparse layers below a solid one that get denser")
+    ap.add_argument("--fan", type=int, default=204,
+                    help="part cooling fan 0-255 for normal layers")
+    ap.add_argument("--fan-first", type=int, default=0,
+                    help="fan on layer 1 (adhesion)")
+    ap.add_argument("--fan-bridge", type=int, default=255,
+                    help="fan on the first solid layer over sparse infill")
+    ap.add_argument("--first-flow", type=float, default=1.0,
+                    help="flow multiplier on layer 1")
+    ap.add_argument("--ref", default=REF)
+    a = ap.parse_args()
+
+    m = trimesh.load(a.stl)
+    M = machine.learn(a.ref)
+    centre_on_bed(m)
+    s = M.s
+    layer, w = s["layer_height"], s["outer_width"]
+    sp = bead_spacing(w, layer)
+    zoff = s["z_offset"]
+    f_out, f_first = int(s["outer_speed"] * 60), int(s["first_speed"] * 60)
+    f_travel = int(s["travel_speed"] * 60)
+    lo, hi = m.bounds[0], m.bounds[1]
+    nl = int(np.ceil((hi[2] - lo[2]) / layer))
+
+    regions = [P.layer_region(m, lo[2] + (i + 0.5) * layer) for i in range(nl)]
+
+    g = [f"; cursive -- one bead, {nl} layers, density {a.density}"]
+    st = dict(layers=0, solid=0, sparse=0, filament=0.0, points=0, travels=0,
+              worst_layer=0.0, wmin=9.9, wmax=0.0, skirt_mm=0.0)
+    pos = None
+    flip = False
+    fan = None
+    prev_ts = None
+
+    for li, reg in enumerate(regions):
+        if reg is None or reg.is_empty:
+            continue
+        z = lo[2] + (li + 1) * layer
+        is_solid = solid_layer(regions, li, a.top, a.bottom)
+
+        # GRADUAL INFILL. A solid layer sitting on 15% infill has to bridge the
+        # gap between infill passes -- 3 mm on the coin -- and it dips. Doubling
+        # the density for each of the last couple of sparse layers halves that
+        # span twice over, so the skin bridges under a millimetre. Costs almost
+        # no plastic, because it is two layers.
+        #
+        # Free here in a way it is not elsewhere: density is just how many
+        # levels of the field to take, so a denser layer is the same curve with
+        # more turns -- no pattern change, no new joins, no crossing risk.
+        steps_up = 0
+        if not is_solid and a.gradual > 0:
+            for k in range(1, a.gradual + 1):
+                j = li + k
+                if j < len(regions) and solid_layer(regions, j, a.top,
+                                                    a.bottom):
+                    steps_up = a.gradual + 1 - k
+                    break
+        nxt = regions[li + 1] if li + 1 < len(regions) else None
+        is_top = is_solid and (nxt is None or nxt.is_empty
+                               or li >= len(regions) - a.top)
+        dens = 1.0 if is_solid else min(
+            1.0, a.density * (a.gradual_step ** steps_up))
+        if steps_up:
+            st["gradual_layers"] = st.get("gradual_layers", 0) + 1
+        # The start angle must FOLLOW the nozzle, not a schedule. Rotating it
+        # by the golden angle per layer scattered the seam beautifully and
+        # broke the part: moving the start angle moves BOTH ends of the curve,
+        # so consecutive layers stopped meeting -- 1 travel became 18 and the
+        # worst layer join went from 0.00 mm to 39.48 mm.
+        #
+        # And it was the wrong diagnosis. With 0.00 mm joins the bead never
+        # stops, so the seam is not a start/stop artifact at all: it is the
+        # bare `G1 Z` dwelling over one spot with pressure still in the melt,
+        # once a layer, always at the same place. That is fixed below by
+        # ramping Z inside the first extruding move instead.
+        ang = 0.0
+        if pos is not None:
+            cen = reg.centroid
+            ang = float(np.arctan2(pos[1] - cen.y, pos[0] - cen.x))
+            # WALK THE JOIN ROUND THE PART, ONE BEAD AT A TIME.
+            #
+            # Ivy: *"the seam is less pronounced, but still there."* Measured on
+            # the file: 15 of 18 layer transitions landed within 20 degrees of
+            # each other, because the start angle follows the previous layer's
+            # end and so converges on one ray. Stacked transitions are a seam
+            # whatever else is fixed.
+            #
+            # Scattering them by the golden angle was the obvious move and it
+            # was wrong -- it moves BOTH ends of the curve, so consecutive
+            # layers stopped meeting and the worst join went to 39.48 mm. The
+            # join does not need to be scattered, only not to REPEAT: shifting
+            # it by less than one bead each layer walks it steadily round the
+            # part while keeping every join inside a bead's width.
+            r = float(np.hypot(pos[0] - cen.x, pos[1] - cen.y))
+            ang += (w * 0.6) / max(r, w)
+        # STACKING AND NO REVERSAL, BOTH. Ivy: *"the only thing wrong with
+        # spirals is you aren't stacking them"*, then *"no. fix both"*.
+        #
+        # She was right that stacking is non-negotiable, and it turned out they
+        # already were. Alternating by LEVEL order does not move the rings at
+        # all -- measured, inward and outward layers put their beads at exactly
+        # the same radii (4.75-5.5, 7.75-8.25, 11.25-11.75, 15-15.5, 18.5-20).
+        #
+        # What said otherwise was my own instrument. Reconstructing a layer from
+        # G-code X/Y endpoints turns every G2/G3 arc into the CHORD across it,
+        # which cuts through the part, so the layer below appeared to be
+        # somewhere it was not: "worst offset 5.23 mm", all of it mine. Sampling
+        # the arcs properly shows layers 1-11 at 96-100% supported.
+        #
+        # So reversing POINT order was fixing a phantom, and it cost 17 direction
+        # reversals at the layer joins -- the seam. Level order it is: stacked
+        # AND no reversal.
+        # BACKTRACK, DO NOT MIRROR. Reversing the LEVEL order builds the
+        # mirror-image spiral, which sits in the gaps of the layer below at
+        # sparse density. Reversing the POINT order is the same curve walked
+        # backwards, so it stacks exactly -- "follow the spiral all the way up".
+        raw, ls = F.one_line(reg, w, sp, wall_loops=a.walls, density=dens,
+                             angle=ang, outward=False, inherited=prev_ts)
+        if raw is None:
+            continue
+        from shapely.geometry import MultiLineString
+        walls_ls = MultiLineString([np.asarray(r.coords, float)
+                                    for r in _wall_rings(reg, w)])
+        # Exact only where the curve IS a wall. A wider band kept raster
+        # staircase from the field rings at zero tolerance, which is noise, not
+        # fidelity: 4950 points a layer against 4483 for the same 100.00% wall.
+        c = F.trim(simplify_off_walls(raw, walls_ls, 0.15, TOL),
+                   protect=walls_ls, keep=w * 1.2)
+        if flip:
+            c = c[::-1]
+        if len(c) < 2:
+            continue
+        flip = not flip
+        # Widen the bead to meet the gap ONLY where the gap is meant to be
+        # filled. On a sparse layer the passes are deliberately far apart, so
+        # chasing that gap just spends plastic -- it clamped to 0.870 mm, more
+        # than twice the nozzle, to fill space that is supposed to be empty.
+        ws = F.advance_widths(c, w, layer, nominal=sp,
+                              wmax=None if is_solid else w)
+        # A WALL IS ONE WIDTH. `advance_widths` sets every bead from the real
+        # gap to its neighbour, which is right in the fill -- it closes gaps
+        # nobody sees -- and wrong on a surface, where the width IS what you
+        # see. Measured on the emitted file, the outer wall was breathing from
+        # 0.270 to 0.870 mm, and Ivy read it straight off the part: "Wavy lines
+        # from extrusion thickness on walls especially the walls on the octagon
+        # side". Worst on the flats because that is where the field's contours
+        # are morphing octagon into circle, so the distance to the next pass in
+        # varies most.
+        roles = classify(c, walls_ls, w, sp, a.walls, is_solid, is_top)
+        ws = np.array([w if "wall" in roles[min(k, len(roles) - 1)].lower()
+                       else ws[k] for k in range(len(ws))], float)
+        if li == 0 and a.first_flow != 1.0:
+            # The disconnected bottom was never under-extrusion. Ivy, second
+            # look: "Don't need a fatter line there. it's the it stops
+            # extruding in stutters because of how we sliced it." She was
+            # right -- see MIN_SEG below. Off by default; kept as a knob.
+            ws = ws * a.first_flow
+
+        g.extend(["; CHANGE_LAYER", f"; Z_HEIGHT: {z - lo[2]:.2f}",
+                  f"; LAYER_HEIGHT: {layer}"])
+
+        # COOLING. Ivy: *"did you put cooling on above the top sparse layer?"*
+        # No -- and checking turned up worse: the machine header ends with
+        # `M106 S0` and nothing here ever turned the fan back on, so every part
+        # tonight printed with NO part cooling at all. Orca's own reference file
+        # brings it to S204 partway through layer 1 and leaves it there.
+        #
+        # The layer she asked about is the one that matters most: the first
+        # SOLID layer sitting on sparse infill is bridging across the gaps
+        # between the infill lines, and an uncooled bridge droops into them.
+        # That layer gets everything the fan has.
+        bridging = is_solid and li > 0 and not solid_layer(
+            regions, li - 1, a.top, a.bottom)
+        want_fan = (a.fan_first if li == 0
+                    else a.fan_bridge if bridging else a.fan)
+        if want_fan != fan:
+            g.append(f"M106 S{int(want_fan)}"
+                     + ("   ; bridging over sparse infill" if bridging else ""))
+            fan = want_fan
+        if bridging:
+            st["bridge_layers"] = st.get("bridge_layers", 0) + 1
+
+        lead = None
+        if li == 0 and a.skirt:
+            # the skirt IS the start of the bead -- it primes the nozzle and
+            # runs straight into the wall, so nothing retracts before the part
+            lead = P.skirt_lead_in(reg, w, loops=a.skirt, gap=a.skirt_gap,
+                                   target_pt=c[0])
+        first = lead[0] if lead is not None and len(lead) else c[0]
+
+        if pos is None:
+            g.extend([f"G1 Z{z + zoff + 0.4:.3f}",
+                      f"G1 X{first[0]:.3f} Y{first[1]:.3f} F{f_travel}",
+                      f"G1 Z{z + zoff:.3f}"])
+            st["travels"] += 1
+        else:
+            d = float(np.hypot(*(first - pos)))
+            st["worst_layer"] = max(st["worst_layer"], d)
+            if d > w * 3.0:
+                st["travels"] += 1
+                g.extend([f"G1 Z{z + zoff + 0.4:.3f}",
+                          f"G1 X{first[0]:.3f} Y{first[1]:.3f} F{f_travel}",
+                          f"G1 Z{z + zoff:.3f}"])
+            else:
+                # RAISE Z WHILE MOVING, not while parked. A bare `G1 Z` with
+                # the nozzle stationary is a dwell over one spot with pressure
+                # still in the melt, so it oozes a blob there -- once per layer,
+                # and until now always at the same place on the outer wall.
+                # Folding Z into the first extruding move removes the dwell.
+                g.append(f"; LAYER_Z_RAMP")
+        cur = curw = curfeat = curacc = None
+
+        def lay(pts, widths, roles=None, tag=None, force=None,
+                arcs=True, region=None):
+            """Emit a run, changing FEATURE / speed / acceleration as it goes.
+
+            The stroke is one curve but it is not one feature, and tagging the
+            whole of it `Outer wall` -- which is what this did -- made the
+            preview lie and, worse, ran everything at the outer wall's 40 mm/s
+            and 2500 mm/s^2. Sparse infill wants 140 mm/s and 6000.
+            """
+            nonlocal cur, curw, curfeat, curacc
+
+            def head(role, lw):
+                """FEATURE / accel / width bookkeeping. Returns the feedrate."""
+                nonlocal curfeat, curacc, curw
+                if role != curfeat:
+                    g.append(f"; FEATURE: {role}")
+                    acc = feature_accel(role)
+                    if acc != curacc:
+                        g.append(f"M204 S{acc}")
+                        curacc = acc
+                    curfeat = role
+                if curw is None or abs(lw - curw) > 0.02:
+                    g.append(f"; LINE_WIDTH: {lw:.3f}")
+                    curw = lw
+                # layer one runs at the machine's first-layer speed whatever
+                # the feature is: adhesion beats throughput on the first layer
+                f = f_first if li == 0 else int(feature_speed(role, s) * 60)
+                # ...AND NEVER FASTER THAN THE HOTEND CAN MELT.
+                #
+                # Two clogs on the same file. Measured: median 14.1 mm^3/s,
+                # peak 32.0 (a 0.82 mm bead at 140 mm/s), 70% of the bead above
+                # 12 -- against `filament_max_volumetric_speed = 12` declared in
+                # the machine's own profile. Orca's reference file for this
+                # printer never exceeds 16.8 and is flat, because it caps every
+                # move; I took its 140 mm/s infill speed and left the limiter
+                # behind.
+                #
+                # This defect could not have existed before this session. Fixed
+                # 0.6 mm beads at one speed sat inside the limit. Widening the
+                # bead to fill the gap AND raising per-feature speeds multiply,
+                # and nothing was watching the product.
+                if a.max_vol > 0 and lw > 0:
+                    f = min(f, int(60.0 * a.max_vol / (lw * layer)))
+                return max(f, 300)
+
+            steps = _arcs(pts, ARC_TOL) if arcs and len(pts) > 8 else None
+            if steps is None:
+                seg = np.linalg.norm(np.diff(pts, axis=0), axis=1)
+                held = 0.0
+                for k, ((x, y), d) in enumerate(zip(pts[1:], seg)):
+                    d += held
+                    if d < MIN_SEG:
+                        held = d          # fold this hop into the next move
+                        continue
+                    held = 0.0
+                    role = force or (roles[min(k + 1, len(roles) - 1)]
+                                     if roles is not None else "Outer wall")
+                    lw = float(widths[min(k, len(widths) - 1)])
+                    fps = head(role, lw)
+                    e = d * _e_per_mm(lw, layer, M)
+                    st["filament"] += e
+                    if tag is not None:
+                        st[tag] = st.get(tag, 0.0) + d
+                    g.append(f"G1 X{x:.3f} Y{y:.3f} E{e:.5f}"
+                             + (f" F{fps}" if fps != cur else ""))
+                    cur = fps
+                return
+
+            here = np.asarray(pts[0], float)
+            idx = 0
+            for step in steps:
+                p = np.asarray(step[1], float)
+                # find which original points this step consumed, so role and
+                # width can come from the run rather than from one endpoint
+                k = idx + 1
+                while k < len(pts) - 1 and not np.allclose(pts[k], p):
+                    k += 1
+                lo_i, hi_i = idx, k
+                role = force or (roles[min(hi_i, len(roles) - 1)]
+                                 if roles is not None else "Outer wall")
+                wr = widths[min(lo_i, len(widths) - 1):
+                             max(min(hi_i, len(widths)), lo_i + 1)]
+                lw = float(np.mean(wr)) if len(wr) else float(widths[-1])
+                idx = k
+
+                if step[0] == "arc" and float(np.ptp(wr)) < 0.05:
+                    _, _p, cx, cy, ccw = step
+                    ex, ey = round(float(p[0]), 3), round(float(p[1]), 3)
+                    sx, sy = round(float(here[0]), 3), round(float(here[1]), 3)
+                    ri, rj = round(cx - sx, 3), round(cy - sy, 3)
+                    ccx, ccy = sx + ri, sy + rj
+                    q0 = math.hypot(sx - ccx, sy - ccy)
+                    q1 = math.hypot(ex - ccx, ey - ccy)
+                    b0 = math.atan2(sy - ccy, sx - ccx)
+                    b1 = math.atan2(ey - ccy, ex - ccx)
+                    db = b1 - b0
+                    if ccw and db <= 0:
+                        db += 2 * math.pi
+                    if (not ccw) and db >= 0:
+                        db -= 2 * math.pi
+                    off_part = False
+                    if region is not None:
+                        ts = np.linspace(0.0, 1.0, 9)
+                        ang = b0 + db * ts
+                        samp = np.c_[ccx + q0 * np.cos(ang),
+                                     ccy + q0 * np.sin(ang)]
+                        from shapely.geometry import LineString as _LS
+                        off_part = not region.buffer(w * 0.5).covers(
+                            _LS(samp))
+                    # every guard from the routed emitter, re-derived from the
+                    # ROUNDED numbers the printer will actually receive
+                    if not (abs(q0 - q1) > 0.01 or abs(db) > math.pi
+                            or q0 < 1e-6 or off_part):
+                        arc_len = abs(db) * q0
+                        if arc_len > 1e-6:
+                            fps = head(role, lw)
+                            e = arc_len * _e_per_mm(lw, layer, M)
+                            st["filament"] += e
+                            st["arcs"] = st.get("arcs", 0) + 1
+                            if tag is not None:
+                                st[tag] = st.get(tag, 0.0) + arc_len
+                            g.append(f"{'G3' if ccw else 'G2'} X{ex:.3f} "
+                                     f"Y{ey:.3f} I{ri:.3f} J{rj:.3f} "
+                                     f"E{e:.5f}"
+                                     + (f" F{fps}" if fps != cur else ""))
+                            cur = fps
+                            here = np.array([ex, ey], float)
+                            continue
+                    st["arc_rejected"] = st.get("arc_rejected", 0) + 1
+
+                # FALL BACK TO THE RUN'S OWN POINTS, NOT A CHORD.
+                #
+                # An arc step spans many original points. Declining to emit it
+                # as an arc -- because a guard rejected it, or because the bead
+                # width varies too much across it for one E rate -- must put
+                # those points back, one G1 each. Emitting a single straight
+                # move to the arc's far endpoint instead cuts the corner off
+                # the part: measured, 11 samples up to 10.60 mm outside the
+                # region, while the identical file without arcs was 0/14656.
+                # My own arc check found nothing wrong with the arcs, because
+                # the arcs were never the problem -- the fallback was.
+                run = (pts[lo_i + 1:hi_i + 1] if hi_i > lo_i
+                       else np.asarray([p], float))
+                for t_i, q_pt in enumerate(run):
+                    d = float(np.hypot(*(np.asarray(q_pt, float) - here)))
+                    # FOLD DEGENERATE MOVES ALWAYS, INCLUDING THE LAST OF A RUN.
+                    # "always emit the last point" leaked 8 moves under 0.02 mm
+                    # into the file, the smallest 5 microns -- and a 5 micron
+                    # stub where the bore ring closes registers as a crossing.
+                    # Dropping it moves the endpoint by 5 microns, which is a
+                    # twentieth of the printer's own 0.1 mm coordinate
+                    # resolution; the crossing it removes is real.
+                    if d < MIN_SEG:
+                        continue
+                    lwi = float(widths[min(lo_i + t_i, len(widths) - 1)])
+                    fps = head(role, lwi)
+                    e = d * _e_per_mm(lwi, layer, M)
+                    st["filament"] += e
+                    if tag is not None:
+                        st[tag] = st.get(tag, 0.0) + d
+                    g.append(f"G1 X{q_pt[0]:.3f} Y{q_pt[1]:.3f} E{e:.5f}"
+                             + (f" F{fps}" if fps != cur else ""))
+                    cur = fps
+                    here = np.array([round(float(q_pt[0]), 3),
+                                     round(float(q_pt[1]), 3)], float)
+
+        zramp = (pos is not None
+                 and float(np.hypot(*(first - pos))) <= w * 3.0)
+        if zramp:
+            # first extruding move of the layer carries the Z change with it
+            e0 = float(np.hypot(*(c[0] - pos))) * _e_per_mm(float(ws[0]),
+                                                            layer, M)
+            g.append(f"G1 X{c[0][0]:.3f} Y{c[0][1]:.3f} Z{z + zoff:.3f} "
+                     f"E{max(e0, 0.0):.5f} F{f_out}")
+            st["filament"] += max(e0, 0.0)
+
+        if lead is not None and len(lead) > 1:
+            lead = _simplify(np.asarray(lead, float), TOL)
+            lay(lead, np.full(len(lead), w),
+                tag="skirt_mm", force="Skirt", arcs=False)
+            # the lead-in lands ON the wall, so the part simply continues
+            c = np.vstack([lead[-1:], c])
+            ws = np.concatenate([ws[:1], ws])
+        st.setdefault("feat", set()).update(roles)
+        lay(c, ws, roles=roles, region=reg)
+
+        st["wmin"] = min(st["wmin"], float(ws.min()))
+        st["wmax"] = max(st["wmax"], float(ws.max()))
+        prev_ts = ls.get("ts")
+        pos = c[-1]
+        st["layers"] += 1
+        st["solid" if is_solid else "sparse"] += 1
+        st["points"] += len(c)
+
+    head = retime(list(M.header), g, st, layer, hi[2] - lo[2])
+    open(a.out, "w").write("\n".join(head + g + M.footer))
+    print(f"  layers        {st['layers']}   ({st['solid']} solid, "
+          f"{st['sparse']} sparse @ {a.density})")
+    print(f"  points        {st['points']}")
+    print(f"  filament      {st['filament']:.1f} mm")
+    print(f"  skirt         {st['skirt_mm']:.1f} mm")
+    print(f"  gradual       {st.get('gradual_layers', 0)} layer(s) densified "
+          f"under a skin")
+    print(f"  fan           {a.fan_first} first / {a.fan} normal / "
+          f"{a.fan_bridge} on {st.get('bridge_layers', 0)} bridging layer(s)")
+    print(f"  travels       {st['travels']}")
+    print(f"  arcs          {st.get('arcs', 0)} emitted, "
+          f"{st.get('arc_rejected', 0)} rejected by the guards")
+    if st.get("feat"):
+        print(f"  features      {', '.join(sorted(st['feat']))}")
+    print(f"  worst layer join {st['worst_layer']:.2f} mm")
+    print(f"  bead width    {st['wmin']:.3f} .. {st['wmax']:.3f} mm "
+          f"(nominal {w})")
+    print(f"\nwrote {a.out}")
+
+
+if __name__ == "__main__":
+    main()

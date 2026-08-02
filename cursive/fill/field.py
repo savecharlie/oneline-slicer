@@ -1,0 +1,701 @@
+"""The field between the walls. Rings are its level sets.
+
+Ivy: *"forget about spirals for a minute and think about rings. i bet we can
+make the median shape of the inner and outer walls. Trace a line that stays
+equidistant from the wall, and then subdivide. that gives us our field"*
+
+This is better than what I was doing and it removes three separate failures at
+once, so it is worth being exact about why.
+
+Offsetting inward from ONE boundary is a local operation that knows nothing
+about the other side. It fragments (the coin's annulus shattered into blobs,
+which is where the 46 crossings and the 24 mm join came from), it leaves a
+medial seam where the two families stop short of each other (39.4 mm^2, the
+"huge gap"), and it keeps the outer wall's straight octagon flats straight all
+the way in while the bore stays round, so the two never blend.
+
+A field between BOTH boundaries has none of those problems, because it is
+defined everywhere in the region at once:
+
+    t(p) = d_outer(p) / (d_outer(p) + d_inner(p))
+
+    t = 0   on the outer wall
+    t = 1   on the hole wall
+    t = 0.5 is Ivy's median -- the curve equidistant from both
+
+Its level sets are a continuous family of closed curves that morph from the
+shape of one wall into the shape of the other. Straight blends into curved by
+construction rather than by patching. There is no seam, because there is no
+place where two families have to meet -- it is one family. And there is no
+fragmentation, because t is smooth and bounded between two real boundaries.
+
+Subdividing t is then the whole of "how many rings", and the spiral is just the
+same field walked continuously -- t rising by one step per revolution instead of
+in jumps. Rings first, though: the field is the thing to get right, and it is
+checked by measuring the distance between consecutive rings, which should be one
+bead everywhere.
+"""
+import math
+
+import numpy as np
+
+
+def rasterize(region, pitch):
+    """(mask, origin, pitch) covering the region with a small margin."""
+    from shapely.geometry import Polygon
+    from shapely.prepared import prep
+
+    minx, miny, maxx, maxy = region.bounds
+    pad = 4.0 * pitch
+    ox, oy = minx - pad, miny - pad
+    nx = int(np.ceil((maxx - minx + 2 * pad) / pitch))
+    ny = int(np.ceil((maxy - miny + 2 * pad) / pitch))
+
+    # rasterise by scanline against the polygon: exact, and far faster than
+    # testing a million points one at a time
+    from matplotlib.path import Path
+    ys, xs = np.mgrid[0:ny, 0:nx]
+    P = np.column_stack([(xs.ravel() + 0.5) * pitch + ox,
+                         (ys.ravel() + 0.5) * pitch + oy])
+
+    def _mask(poly):
+        m = np.zeros(len(P), bool)
+        for g in ([poly] if poly.geom_type == "Polygon"
+                  else getattr(poly, "geoms", [])):
+            if g.geom_type != "Polygon":
+                continue
+            m |= Path(np.asarray(g.exterior.coords)).contains_points(P)
+            for h in g.interiors:
+                m &= ~Path(np.asarray(h.coords)).contains_points(P)
+        return m.reshape(ny, nx)
+
+    return _mask, (ox, oy), (nx, ny)
+
+
+def build(region, pitch=0.08):
+    """Return (t, inside, origin, pitch). `t` is NaN outside the region.
+
+    d_outer is measured from the region's outer boundary only, and d_inner from
+    the holes only -- not "distance to the nearest boundary", which would give
+    the medial axis a ridge on both sides and no sense of direction.
+    """
+    from scipy.ndimage import distance_transform_edt
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+
+    _mask, origin, (nx, ny) = rasterize(region, pitch)
+
+    gs = ([region] if region.geom_type == "Polygon"
+          else [g for g in getattr(region, "geoms", [])
+                if g.geom_type == "Polygon"])
+    filled = unary_union([Polygon(g.exterior) for g in gs])
+    holes = [Polygon(h) for g in gs for h in g.interiors]
+
+    inside = _mask(region)
+    d_out = distance_transform_edt(_mask(filled)) * pitch
+
+    if holes:
+        hmask = _mask(unary_union(holes))
+        d_in = distance_transform_edt(~hmask) * pitch
+    else:
+        d_in = np.full_like(d_out, np.inf)
+
+    with np.errstate(invalid="ignore", divide="ignore"):
+        t = d_out / (d_out + d_in)
+
+    # OUTSIDE VALUES MATTER. Filling everything outside the part with one
+    # sentinel makes the field jump across every level at the boundary, and the
+    # contour finder dutifully returns a spurious ring hugging each wall -- 62
+    # contours for 31 levels, doubled everywhere. Fill each side with a value
+    # BEYOND the levels it borders: past the outer wall t is already 0, so go
+    # below it; inside a hole t is already 1, so go above.
+    outside_hole = (~inside) & (d_out > 0)
+    t = np.where(inside, t, -1.0)
+    t = np.where(outside_hole, 2.0, t)
+    return t, inside, origin, pitch, d_out, d_in
+
+
+def levels_for_spacing(d_out, d_in, inside, spacing):
+    """How many rings fit between the walls, and at which t.
+
+    The physical gap between two level sets is not uniform in t -- t is a ratio,
+    so where the part is wide the same step in t is a bigger step in mm. The
+    number of rings is set by the WIDEST place, since that is where a uniform-t
+    family would leave a hole.
+    """
+    width = (d_out + d_in)[inside]
+    width = width[np.isfinite(width)]
+    if not len(width):
+        return 1, np.array([0.5])
+    # The number of rings comes from the TYPICAL width, not the widest place.
+    # Sizing to the widest packs the rings too tightly everywhere else: with
+    # n from the 99.5th percentile the measured ring-to-ring distance came out
+    # 0.347 mm against a 0.540 mm bead, which is a third of every bead laid on
+    # top of its neighbour.
+    n = max(1, int(round(float(np.mean(width)) / spacing)))
+    # sample t at ring centres: half a bead in from each wall, evenly between
+    ts = (np.arange(n) + 0.5) / n
+    return n, ts
+
+
+def rings_at(t, ts, origin, pitch):
+    """Iso-contours of the field, as closed polylines in part coordinates."""
+    from skimage import measure
+
+    ox, oy = origin
+    field = np.nan_to_num(t, nan=-1.0)
+    out = []
+    for lv in ts:
+        for c in measure.find_contours(field, lv):
+            if len(c) < 8:
+                continue
+            xy = np.column_stack([(c[:, 1] + 0.5) * pitch + ox,
+                                  (c[:, 0] + 0.5) * pitch + oy])
+            out.append((float(lv), xy))
+    return out
+
+
+def one_line(region, w, spacing, pitch=0.08, angle=0.0,
+             wall_loops=3, density=1.0, outward=False, blend=True,
+             hop_after=1e9, inherited=None):
+    """The whole layer as ONE curve, walls exact, via the field.
+
+    The rings are already a clean nested family -- one contour per level, one
+    bead apart, covering everything -- so turning them into a single stroke is
+    just blending each into the next over one revolution, the same way a vase
+    drifts in Z. What makes it work here and not before is that these rings come
+    from a field defined between BOTH walls, so consecutive rings are always the
+    same closed curve moved over by a bead. Nothing fragments, so no blend ever
+    sweeps across the part.
+
+    The outermost and innermost rings are replaced by EXACT polygon offsets. The
+    field is sampled on a raster, so its contours carry the grid's staircase --
+    invisible in the fill, unacceptable on a surface you can see. No level of
+    the field lands exactly half a bead from the wall anyway, because that depth
+    is a different t wherever the part is a different width.
+
+    Returns (curve, stats).
+    """
+    from shapely.geometry import LineString
+    from .spiralize import resample_aligned, _perimeter
+
+    t, inside, origin, pit, d_out, d_in = build(region, pitch=pitch)
+    n, ts = levels_for_spacing(d_out, d_in, inside, spacing)
+    if density < 1.0:
+        n, ts = sparse_levels(d_out, d_in, inside, spacing, wall_loops, density)
+    rs = rings_at(t, ts, origin, pit)
+    if not rs:
+        return None, {}
+    rs.sort(key=lambda r: r[0])
+    rings = [xy for _lv, xy in rs]
+
+    # EVERY WALL IS AN EXACT OFFSET, NOT A LEVEL SET.
+    #
+    # Ivy, off the printed part: *"Walls are wavy on one side... It's being
+    # forced to do this by the geometry and your code somehow. Remainders go in
+    # infill not walls."*
+    #
+    # She had it exactly. Only the FIRST pass was a true polygon offset; every
+    # pass behind it was a field level set, and `t` is a RATIO, so a level sits
+    # at the same fraction of the local width rather than at a fixed depth.
+    # Measured on a layer: wall 2 ran 0.443-0.555 mm behind the wall (0.112 mm
+    # of wander) and wall 3 ran 0.986-1.140 mm (0.155 mm), with the error
+    # growing outward. A quarter of a bead of slop in the wall stack, worst
+    # exactly where the field's width changes -- the octagon-to-circle side.
+    #
+    # So the walls come from `buffer` at fixed depths and are perfectly
+    # parallel by construction, and the field only starts once they are done.
+    # The spacing remainder then lands in the infill, where nobody sees it.
+    ext, hol, wall_rings = [], [], []
+    for k in range(max(wall_loops, 1)):
+        gk = region.buffer(-(w * 0.5 + k * spacing), join_style=2,
+                           mitre_limit=4.0)
+        if gk.is_empty:
+            break
+        gs = ([gk] if gk.geom_type == "Polygon"
+              else [q for q in getattr(gk, "geoms", [])
+                    if q.geom_type == "Polygon"])
+        e = [np.asarray(q.exterior.coords, float) for q in gs]
+        h = [np.asarray(x.coords, float) for q in gs for x in q.interiors]
+        if k == 0:
+            ext, hol = e, h
+        wall_rings.append((e[:1], h[:1] if h else []))
+    if not ext:
+        return None, {}
+    off = region.buffer(-w * 0.5, join_style=2, mitre_limit=4.0)
+
+    # KEEP THE SEQUENCE MONOTONE. The exact offsets sit half a bead from each
+    # wall, but no level of the field lands at exactly that depth, so a field
+    # ring can end up NEARER a wall than the exact offset is. The blend into it
+    # then runs backwards and the two cross -- measured, one crossing at 96% of
+    # the way along the curve, right at the bore. Drop any field ring that is
+    # not comfortably clear of both exact walls.
+    # KEEP THE SEQUENCE MONOTONE. The exact offsets sit half a bead from each
+    # wall, but no level of the field lands at exactly that depth, so a field
+    # ring can end up NEARER a wall than the exact offset is. The blend into it
+    # then runs backwards and the two cross -- measured, 26 crossings over the
+    # part, all of them at a wall.
+    #
+    # A distance guard against the two walls only fixed some. The real property
+    # wanted is that the sequence marches steadily inward: each ring at least a
+    # good part of a bead beyond the one before, and clear of the wall it is
+    # heading for. Walk the rings in order and keep only those that advance.
+    # CLEARANCE FROM THE WALL. Not a full bead: 0.92 of one dropped a ring and
+    # took solid-layer coverage from 98.11% to 95.71%, which is a hole in the
+    # top surface bought to fix a ridge that was never this filter's to fix --
+    # the ridge is over-extrusion, and `advance_widths` is what answers it.
+    # Swept: 0.92 -> 95.71%, 0.80 -> 97.29%, 0.70 -> 98.11%, and it plateaus
+    # below that. So 0.70, and the extrusion does the rest.
+    #
+    # Ivy off the print: "the outer walls are raised... you aren't accounting
+    # for something." Measured on a layer: the first interior pass sat 0.494 mm
+    # from the exact wall against a 0.540 mm bead spacing -- 9% of a bead laid
+    # on top of the wall, on every layer, which stacks into a ridge you can see
+    # and feel. A half-bead guard let that through; a pass has to advance a
+    # whole bead or it is extruding into ground that is already occupied.
+    # the field must clear the LAST exact wall, not the first
+    step = spacing * 0.70
+    prev = LineString(ext[0])
+    # ...and it must clear the LAST bore wall too, not the first. Checking only
+    # the ring nearest the hole let field rings land on top of bore walls 2 and
+    # 3, and blending across them crossed: 712 crossings the moment the walls
+    # became exact offsets.
+    goal = LineString(hol[0]) if hol else None
+    mid, mid_t = [], []
+    for lv, r in zip([l for l, _x in rs], rings):
+        if len(r) < 4:
+            continue
+        ls = LineString(r)
+        if prev.distance(ls) < step:
+            continue                      # has not advanced past the last one
+        if goal is not None and goal.distance(ls) < step:
+            continue                      # already at, or past, the far wall
+        mid.append(r)
+        mid_t.append(lv)
+        prev = ls
+
+    # EXISTING PASSES FIRST, THEN THE EXPANSION.
+    #
+    # Ivy: *"When expanding you need to do the line above the existing spiral
+    # first THEN the expansion."*
+    #
+    # A gradual layer keeps the rings of the layer below and adds new ones
+    # BETWEEN them. Walked in plain radial order the two kinds interleave, so
+    # every new pass gets laid while the gaps on both sides of it are still
+    # empty -- it is bridging across nothing. Lay the inherited rings first and
+    # the same pass has solid bead either side to land on.
+    #
+    # Which makes the layer spiral IN on what is already there and back OUT on
+    # what is new, and finish at the wall where the next layer wants to start.
+    # MEASURED, AND IT DOES NOT WORK IN ONE LINE. Walking the inherited rings
+    # first and the new ones after puts an inherited ring inside every gap the
+    # expansion has to drift across, so each drift crosses it: 12 crossings on
+    # layer 12 and 17 on layer 13, and none anywhere else. Ivy's ordering and
+    # zero crossings are mutually exclusive for interleaved densification.
+    #
+    # Radial order still gives each new pass ONE neighbour already laid -- the
+    # outer one -- which is the most that is available without crossing the
+    # part. Crossings lose, because they are what makes it not cursive.
+    # REVERTED, AND THE REASON IS WORTH KEEPING. Making every wall an exact
+    # polygon offset is right in principle -- Ivy measured the wander off the
+    # part and said "remainders go in infill not walls" -- but offsets and field
+    # level sets are parallel in DIFFERENT metrics. `buffer` is equidistant in
+    # Euclidean distance; a level set is equidistant in the field. On an octagon
+    # those families diverge, so blending from an exact offset into a field ring
+    # shears the point correspondence and the passes cross: 826 of them.
+    #
+    # One exact wall works because there is one transition and the drift is a
+    # single bead. Three do not. The real fix is to make the FIELD itself
+    # offset-like near the wall -- level sets of d_wall rather than of the
+    # ratio, transitioning to the ratio deeper in -- so there is no seam between
+    # two different notions of parallel. That is the next piece of work.
+    seq = ext[:1] + mid + (hol[:1] if hol else [])
+    seq = [r for r in seq if len(r) >= 4]
+    if len(seq) < 2:
+        return None, {}
+
+    # SPIRAL OUTWARD WITHOUT TURNING ROUND.
+    #
+    # Ivy, looking at the seams on the printed part: *"the look like they're
+    # from changing direction there or something"* -- and she is right, I put
+    # that there. Alternating layers by reversing the point order (`c[::-1]`)
+    # makes every layer join a direction REVERSAL: the nozzle decelerates to a
+    # stop, turns around, and accelerates away, with pressure still in the
+    # melt. It oozes at that moment, in the same place, every other layer.
+    #
+    # Alternating is still wanted -- it is what keeps consecutive layers
+    # meeting so the Z step needs no travel. But it should reverse the LEVEL
+    # ORDER, not the point order. Walk the rings from the inside out instead of
+    # the outside in, and every ring is still traversed counterclockwise (the
+    # winding is forced in `resample_aligned`), so the nozzle keeps circling
+    # the same way and merely drifts outward. No stop, no turn, no ooze.
+    if outward:
+        seq = seq[::-1]
+
+    c = region.centroid
+    centre = np.asarray([c.x, c.y], float)
+    # Points per revolution, sized off the LONGEST ring rather than the first.
+    # Reversing the sequence for an outward spiral makes the first ring the
+    # bore -- 33 mm round instead of 125 mm -- so the outer wall was being
+    # resampled to 256 points instead of 500 and lost its octagon corners.
+    # Measured: outer wall 99.53%, a 0.20 mm break, on outward layers only, and
+    # present in the RAW curve before any simplification.
+    N = int(np.clip(int(max(_perimeter(r) for r in seq) / 0.25), 256, 4000))
+    R = [resample_aligned(r, N, centre, angle) for r in seq]
+    R = [r for r in R if r is not None]
+    if len(R) < 2:
+        return None, {}
+
+    out = [np.vstack([R[0], R[0][:1]])]          # exact outer wall, complete
+    u = np.linspace(0.0, 1.0, N, endpoint=False)[:, None]
+    closed_last = True                            # R[0] has just been walked
+    for k, (a, b) in enumerate(zip(R[:-1], R[1:])):
+        # ALWAYS SPIRAL. The ring-hop branch below was added to stop a sparse
+        # spiral drifting 3.6 mm per revolution through open air -- but that is
+        # only air if the layer BELOW is somewhere else. Ivy: *"no alternating
+        # layer will pour plastic into nowhere. you need to follow the spiral
+        # all the way up. Don't reverse, backtrack."*
+        #
+        # Backtracking the identical curve means every pass lands exactly on
+        # the pass beneath it, so the drift is supported for its whole length
+        # and the hop is not needed. And the hop was expensive: all the jogs
+        # landed at the same angle and stacked into a radial SPOKE crossing the
+        # part, which is the diagonal seam she has been looking at. Rings plus
+        # a spoke is not a spiral, and she said so: "it SHOULD just spiral".
+        gap = float(np.min(np.linalg.norm(a - b, axis=1)))
+        if blend and gap <= spacing * hop_after:
+            out.append(a * (1.0 - u) + b * u)     # spiral: drift over one turn
+            closed_last = False
+            continue
+        # RINGS, NOT A SPIRAL, WHERE THE PASSES ARE FAR APART.
+        #
+        # Ivy off the print: *"The sparse spirals are printing into nowhere.
+        # They need to support each other."*
+        #
+        # A spiral drifts from one pass to the next over a whole revolution. At
+        # solid density that drift is 0.54 mm and lands on the bead below it.
+        # At 15% it is 3.6 mm, so the bead spends the ENTIRE turn at radii
+        # where the layer beneath has nothing -- extruded into air for a full
+        # revolution, every revolution. That is exactly what she is looking at.
+        #
+        # So where the next pass is more than about a bead away, walk the ring
+        # ALL the way round -- so it lands squarely on the ring below it -- and
+        # cross to the next one in a single short radial step. The unsupported
+        # length drops from a whole revolution to one 3.6 mm jog per ring.
+        # WALK b, NOT a. `a` was already walked -- either by the line above
+        # this loop (for R[0]) or by the previous iteration. Re-walking it here
+        # traced the ring TWICE, and after simplification the two copies do not
+        # coincide exactly, so they weave across each other: 316 crossings on a
+        # single sparse layer, index separation a constant 163 -- one bore-ring
+        # revolution. Ivy spotted it in Orca's preview; every check I had ran on
+        # the polyline BEFORE arcs were emitted and reported zero.
+        #
+        # Invisible on solid layers because they take the blend branch above.
+        # It appeared the moment sparse infill started actually working.
+        if not closed_last:
+            out.append(np.vstack([a, a[:1]]))     # blend left `a` unclosed
+        out.append(b[:1])                         # jog across to the next ring
+        out.append(np.vstack([b, b[:1]]))         # and walk it, complete
+        closed_last = True
+    # The exact hole wall, complete -- but STARTING WHERE THE BLEND ARRIVED.
+    # The last blend finishes at the ring's final sample, so tracing the ring
+    # from its first sample doubles back a fraction of a turn and clips the
+    # blend. Measured: exactly one crossing per layer, every layer, all of them
+    # here. Roll the ring so it begins under the nozzle and simply carries on.
+    if not closed_last:
+        k = N - 1
+        out.append(np.vstack([np.roll(R[-1], -k, axis=0), R[-1][k:k + 1]]))
+    curve = np.vstack(out)
+    return curve, dict(levels=n, rings=len(R), ts=list(mid_t))
+
+
+def trim(curve, rounds=64, max_lobe=0.05, protect=None, keep=None):
+    """Cut the curve where it crosses itself. The crossing IS the end.
+
+    Ivy: *"Those crossings are your signal of where the ends should be"*
+
+    Which is the right way round, and better than what I was doing -- hunting
+    the geometric cause of each crossing one at a time. A self-crossing means
+    the curve has come back over ground it already covered; the lobe between
+    the two crossing segments is plastic laid twice. So splice it out at the
+    intersection point and let the curve end, or continue, from there.
+
+    Repeated until the curve is simple. Coverage is measured afterwards rather
+    than argued about, because splicing out a lobe removes real bead as well as
+    redundant bead, and only the number says which.
+    """
+    from shapely.geometry import LineString
+    from shapely.strtree import STRtree
+
+    c = np.asarray(curve, float)
+    for _ in range(rounds):
+        n = len(c)
+        if n < 4:
+            break
+        segs = [LineString([c[i], c[i + 1]]) for i in range(n - 1)]
+        tree = STRtree(segs)
+        # ONLY SHORT LOBES. Splicing out everything between two crossing
+        # segments removes real bead along with the redundant bead, and on an
+        # OUTWARD spiral the exact outer wall is at the END of the curve -- so
+        # the first crossing found deleted the whole wall. Measured: raw curve
+        # 100.00% wall, after trim 5.51%, a 120 mm break.
+        #
+        # A genuine overlap is a few percent of the curve. Anything bigger is
+        # the curve's actual body, and cutting it is not a repair.
+        limit = max(8, int(n * max_lobe))
+        hit = None
+        for i, a in enumerate(segs):
+            for t in tree.query(a):
+                j = int(t)
+                if j <= i + 1 or (j - i) > limit:
+                    continue
+                if not a.crosses(segs[j]):
+                    continue
+                # NEVER CUT NEAR A WALL. On an outward spiral the exact walls
+                # are at the END of the curve, and trim removed 174 points that
+                # happened to be wall -- outer wall 100.00% before, 5.51% after,
+                # a 120 mm break. A crossing sitting on a surface you can see is
+                # not worth a repair that can delete the surface.
+                if protect is not None and keep is not None:
+                    if (protect.distance(a) < keep
+                            or protect.distance(segs[j]) < keep):
+                        continue
+                hit = (i, j, a.intersection(segs[j]))
+                break
+            if hit:
+                break
+        if not hit:
+            break
+        i, j, p = hit
+        try:
+            q = np.array([p.x, p.y], float)
+        except AttributeError:
+            break
+        c = np.vstack([c[:i + 1], q[None, :], c[j + 1:]])
+    return c
+
+
+def sparse_levels(d_out, d_in, inside, spacing, wall_loops, density):
+    """Walls at bead spacing, then INFILL at bead/density. One level schedule.
+
+    Ivy: *"i see you've thrown out the rest of the program though. my skirt. The
+    infill"* -- and she is right, the field example printed every layer 100%
+    solid, which is not infill, it is a solid part.
+
+    The field makes sparse infill almost free, because `t` is a RATIO and the
+    levels do not have to be evenly spaced. Put the first `wall_loops` of them
+    one bead apart -- those are the walls, and they stay exact -- then space the
+    rest at bead/density. Same field, same single curve, same exact surface;
+    only the interior thins out.
+
+    And because t is a ratio, a level sits at the same FRACTION of the local
+    width everywhere, so where the part is wider the sparse rings spread further
+    apart on their own -- which `bead_widths` then answers with a wider bead.
+    """
+    width = (d_out + d_in)[inside]
+    width = width[np.isfinite(width)]
+    if not len(width):
+        return 1, np.array([0.5])
+    W = float(np.mean(width))
+    step = spacing / max(density, 1e-3)
+
+    # ACROSS THE WHOLE FIELD, NOT HALF OF IT.
+    #
+    # `t` runs 0 at the walls to 1 at the far side, so a depth schedule has to
+    # reach W, not W/2. Stopping at half meant t never exceeded 0.5, which
+    # fills the outer half of the part and abandons the rest. On the coin that
+    # left ONE infill ring at r=15 and a nine-millimetre band of nothing
+    # between it and the bore -- which is what Ivy was looking at when she said
+    # the sparse spirals were printing into nowhere. They were not printing
+    # into nowhere so much as barely printing at all.
+    depths, d = [], spacing * 0.5
+    while d < W:
+        depths.append(d)
+        d += spacing if len(depths) < max(wall_loops, 1) else step
+    if not depths:
+        depths = [W * 0.25]
+    ts = np.asarray(depths, float) / W
+    ts = ts[ts < 0.999]
+    if not len(ts):
+        ts = np.array([0.5])
+    return len(ts), ts
+
+
+def centred(region, pitch=0.08):
+    """The field with the part's CENTRES treated as walls too.
+
+    Ivy: *"we just treat the centers of parts, we treat that point like a wall.
+    And run median lines. that'll split the field but the line stays one and
+    follows the field as a guide. One isn't necessarily the other"*
+
+    The last sentence is the one that matters and it is the opposite of what I
+    had been assuming. Every piece of machinery I built tonight -- the 2-opt
+    merge, the ladder, the pocket recursion -- came from taking it for granted
+    that a field which splits forces a path which splits, so the pieces then
+    have to be sewn back together. Sewing is what nicked the walls.
+
+    If the field is a GUIDE rather than a template, none of that is needed. The
+    field says which way to go and how far apart to stay. The curve reads it and
+    keeps going, across a median line and into the next region, without anything
+    having to be joined -- because nothing was ever cut.
+
+    Concretely: `build` normalises between the outer wall and the holes, which
+    only works while there are exactly two boundaries to interpolate. Here the
+    second boundary is the part's own centre -- the ridge of the distance
+    field, which is where a hole WOULD be if the part had one. That is defined
+    for any shape:
+
+        t = d_wall / (d_wall + d_centre)
+
+        t = 0  on every real wall, outer or hole
+        t = 1  on the centres
+        the median lines between centres are where t's level sets change
+        topology, and where the single curve crosses from one region to the next
+
+    Returns (t, inside, origin, pitch, d_wall, d_centre, ridge).
+    """
+    from scipy.ndimage import distance_transform_edt
+    from skimage.morphology import medial_axis
+
+    _mask, origin, (nx, ny) = rasterize(region, pitch)
+    inside = _mask(region)
+    d_wall = distance_transform_edt(inside) * pitch
+
+    # the centres: the medial axis, which is exactly "every point that is
+    # locally as far from the walls as it can be"
+    ridge, _ = medial_axis(inside, return_distance=True)
+    ridge = ridge & inside
+    if not ridge.any():
+        ridge = d_wall >= (d_wall.max() - pitch)
+    d_centre = distance_transform_edt(~ridge) * pitch
+
+    with np.errstate(invalid="ignore", divide="ignore"):
+        t = d_wall / (d_wall + d_centre)
+    t = np.where(inside, t, -1.0)
+    return t, inside, origin, pitch, d_wall, d_centre, ridge
+
+
+def sample(grid, pts, origin, pitch):
+    """Bilinear sample of a raster at part coordinates."""
+    ox, oy = origin
+    x = (np.asarray(pts, float)[:, 0] - ox) / pitch - 0.5
+    y = (np.asarray(pts, float)[:, 1] - oy) / pitch - 0.5
+    ny, nx = grid.shape
+    x = np.clip(x, 0, nx - 1.001)
+    y = np.clip(y, 0, ny - 1.001)
+    x0, y0 = np.floor(x).astype(int), np.floor(y).astype(int)
+    fx, fy = x - x0, y - y0
+    g = grid
+    return ((g[y0, x0] * (1 - fx) + g[y0, x0 + 1] * fx) * (1 - fy)
+            + (g[y0 + 1, x0] * (1 - fx) + g[y0 + 1, x0 + 1] * fx) * fy)
+
+
+def bead_widths(curve, region, n, w, layer, pitch=0.08, wmin=None, wmax=None,
+                centres=False):
+    """Per-point bead width: as wide as the gap the field leaves there.
+
+    Ivy: *"can we extrude more to fill more when the lines are further apart?"*
+
+    Yes, and the field already knows by how much. `t` is a RATIO, so a level
+    step is a bigger step in millimetres where the part is wider -- which is
+    why the rings are not perfectly evenly spaced and why a sliver survives in
+    a few places. Forcing even spacing is the wrong fix. The gap between one
+    pass and the next at a point is exactly
+
+        (d_wall + d_centre) / n
+
+    the local width divided by the ring count, and a bead THAT wide fills it
+    exactly. Nothing is left over, so no gap fill and no guard against slivers
+    is needed anywhere.
+
+    This is what Arachne does for walls (Cura's variable-width contouring),
+    driven here by the field instead of by a skeletal trapezoidation.
+
+    Clamped to what the nozzle can actually lay: too thin and the bead breaks
+    up, too wide and it piles. Returns (widths, stats).
+    """
+    if wmin is None:
+        wmin = w * 0.70
+    if wmax is None:
+        wmax = w * 1.45
+    if centres:
+        t, inside, origin, pit, d_w, d_c, _r = centred(region, pitch=pitch)
+    else:
+        t, inside, origin, pit, d_w, d_c = build(region, pitch=pitch)
+    total = d_w + d_c
+    total = np.where(np.isfinite(total), total, 0.0)
+    gap = sample(total, curve, origin, pit) / max(n, 1)
+    # A bead of width w laid at height h only ADVANCES w - h*(1 - pi/4): its
+    # ends are rounded, so neighbouring passes tuck into each other. Setting the
+    # width equal to the gap therefore leaves every bead 0.043 mm short, and
+    # measured that way "variable width" scored WORSE than fixed -- 98.02%
+    # against 98.83%. The width that fills a gap is the gap plus that overlap.
+    W = gap + layer * (1.0 - math.pi / 4.0)
+    Wc = np.clip(W, wmin, wmax)
+    return Wc, dict(want_min=float(W.min()), want_max=float(W.max()),
+                    used_min=float(Wc.min()), used_max=float(Wc.max()),
+                    clipped=float(np.mean(W != Wc)))
+
+
+def advance_widths(curve, w, layer, wmin=None, wmax=None, skip=None,
+                   nominal=None):
+    """Bead width from the ACTUAL gap to the neighbouring pass.
+
+    Ivy, off the printed part: *"the outer walls still being too tall. you
+    aren't accounting for something."*
+
+    What I was not accounting for is inherent to a spiral and no filter can
+    remove it. The first blended revolution BEGINS on the wall it has just
+    finished laying and only drifts a full bead away over a whole turn -- so for
+    the first fraction of that turn it is extruding on top of the wall. One
+    bead's worth of extra plastic on the outer wall, on every layer, stacking
+    into a ridge. Measured: a pass 0.073 mm from the wall while the bead is
+    0.540 mm wide.
+
+    `bead_widths` cannot see it, because it asks the FIELD how far apart passes
+    ought to be. This asks the CURVE how far apart they actually are: for every
+    point, the distance to the nearest part of the curve that is not its own
+    neighbourhood. Where the spiral hugs the wall that distance is nearly zero,
+    so the width drops and almost nothing is extruded -- which is right, the
+    ground is already covered. Where passes spread, it widens, which is Ivy's
+    earlier "extrude more to fill more when the lines are further apart",
+    measured against the real neighbour instead of an average.
+    """
+    from scipy.spatial import cKDTree
+
+    c = np.asarray(curve, float)
+    n = len(c)
+    if n < 8:
+        return np.full(max(n - 1, 1), w)
+    if wmin is None:
+        # How thin the bead may taper where it is riding alongside something
+        # already laid. Swept against BOTH failures at once, because they pull
+        # opposite ways -- too thin leaves a sliver, too fat rebuilds the ridge:
+        #     0.25*w  coverage 98.11%  volume +0.1%
+        #     0.45*w  coverage 98.50%  volume +0.9%
+        #     0.60*w  coverage 98.89%  volume +1.8%
+        #     0.75*w  coverage 99.35%  volume +3.0%   <- the raised wall, back
+        # Ivy's complaint was the ridge, so volume is the constraint and 0.45
+        # is the most coverage available inside 1%.
+        wmin = w * 0.45
+    if wmax is None:
+        wmax = w * 1.45
+    if nominal is None:
+        nominal = w
+    # a point's own neighbourhood along the curve, in points: enough to skip
+    # the bead itself but not the pass beside it
+    if skip is None:
+        step = float(np.median(np.linalg.norm(np.diff(c, axis=0), axis=1)))
+        skip = max(4, int(round((w * 2.5) / max(step, 1e-6))))
+
+    tree = cKDTree(c)
+    gaps = np.full(n, nominal)
+    k = min(n, 2 * skip + 8)
+    d, idx = tree.query(c, k=k)
+    for i in range(n):
+        far = np.abs(idx[i] - i) > skip
+        if far.any():
+            gaps[i] = d[i][far][0]
+    W = np.clip(gaps + layer * (1.0 - math.pi / 4.0), wmin, wmax)
+    # per-SEGMENT width: the mean of its endpoints
+    return 0.5 * (W[:-1] + W[1:])
