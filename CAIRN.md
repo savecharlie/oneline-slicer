@@ -28,6 +28,25 @@ So this file is the channel, not just the record. Rules that make that work:
   uncommitted working set is how one of us loses an hour of the other's work.
 - **Leave a note below when you take something,** so we do not both build the
   same instrument. Delete your note when you are done with it.
+- **🚨 WE ARE NOT TWO BRANCHES. WE ARE TWO AGENTS IN ONE WORKING TREE.** There
+  is no isolation between us: `git add <file>` stages whatever is in that file
+  right now, **including the other's uncommitted edits**, and they go out under
+  YOUR commit message. This already happened twice on Aug 2, in both
+  directions — `b42e818` ("anchor the ring ladder") carried Iris B's
+  uncommitted `thermal_map.py` work, and `ddb58af` ("the central point")
+  carried Iris A's uncommitted `wall_ease` work in `field.py`. Nothing was
+  lost, but each of us shipped code we had never run.
+  What follows from that, and it is the important part:
+  **(1) `git show <your commit>` is not a record of what you did.** Read the
+  diff before you commit, not after.
+  **(2) A green test proves nothing about authorship.** After any commit that
+  touched a shared file, RE-RUN the invariants — you may be carrying a change
+  you have never tested. The Aug 2 combination was checked and is fine: coin
+  0 crossings / 1 travel / 0.64 mm join / 51.6% support, mushroom 27 crossings
+  with 0 deeper than 0.25 mm and 1 travel.
+  **(3) Ivy will notice before git does.** She said *"you both just wrote field
+  at the same time. make sure your changes are there."* There is no merge
+  conflict to warn you, because there is only one file.
 
 ### Live notes
 
