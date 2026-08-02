@@ -196,7 +196,7 @@ verifier that caused it.
 | continuity | 100.0%, 0 pen lifts, 0 travel over the part |
 | crossings | **0** — not "0 real", zero |
 | outer wall | **100.00% complete, 0.00 mm break, every layer** — measured on the emitted file with `wall_from_gcode.py`. A 99.53% / 0.60 mm figure was reported earlier the same day and was an artifact; see below. |
-| sparse layer support | ⚠ worst layer **51.6%** (L11–L12), NOT the 100% this line used to claim. Solid layers do sit at 100%. `verify_emitted.py` does read the file you give it, so this one is real. |
+| sparse layer support | **100.0% on every genuinely sparse layer** — backtracking works. The 51.6% is layers 11–13 ONLY, which are exactly the three `--gradual` densification layers. See "Densification bridges the long way" below; the fraction was the wrong question. |
 | peak volumetric | 12.5 mm³/s against the profile's declared 12 |
 | min segment | 0.066 mm — no degenerate moves |
 | layer joins | **0.645 mm** worst (`join_map.py`), no direction reversals. The 0.45 mm this line used to claim was measured on an older file; do not quote it. |
@@ -407,6 +407,36 @@ until one happens to clear. Share of bead over 0.65 mm, by radius band:
 Every band improved, invariants held (0 crossings, wall 100.00%, 1 travel).
 It is a fifth off the junction, not a cure — the remainder is smaller but still
 there. `anchor_levels=False` restores the old behaviour.
+
+**Densification bridges the LONG way, and that is a real defect of concentric
+infill.** Measured Aug 2 2026 (`examples/bridge_spans.py`). The "51.6% worst
+layer support" that sat in this table as an open problem is not a sparse-layer
+problem at all: layers 1–10 and 14–17 are 100.0%, and the only low ones are 11,
+12, 13 — exactly the three `--gradual` layers. Densifying inserts new rings
+BETWEEN the existing ones, so a new ring has nothing under it by construction.
+
+The fraction is the wrong number. What matters is how far an unsupported bead
+reaches before it lands on something, and that is bad:
+
+    layer   unsupported   runs   median run   longest run
+      11        48.1%       4      122.4 mm     180.7 mm
+      12        47.6%       7      105.7 mm     152.3 mm
+      13        27.7%      16       41.7 mm      92.8 mm
+
+**Why it is this bad is structural, not a tuning error: concentric rings run
+PARALLEL to the rings below, so a new ring never crosses one and never picks up
+support anywhere along its length.** Rectilinear infill densifies by laying
+lines that CROSS the layer below every few millimetres; ours lays a ring that
+floats for its whole circumference. Measured gap it floats over: sparse rings
+sit ~3.9 mm apart (layer 10 max spacing 3.881), the new ring lands mid-gap at
+~1.9 mm from each (layer 11 median 1.182, max 1.958), so it is unsupported by
+about 1.6 mm on both sides for 120–180 mm at a stretch.
+
+Not yet fixed, and worth thinking about before building: the options are to
+densify with a pattern that crosses (breaking the concentric family, and with
+it the one-line property), to weave the new ring so it periodically touches a
+ring below, or to accept it and let `--gradual-step` do more of the work in
+fewer, smaller jumps. Nobody has tested which.
 
 **Where the width actually varies — it is the wall junction, not the fill.**
 Measured Aug 2 2026 on layer 1 by radius, share of bead length over 0.65 mm
