@@ -48,7 +48,7 @@ from cursive.fill import field as F                         # noqa: E402
 from cursive.fill.base import bead_spacing                  # noqa: E402
 
 REF = "/home/ivy/Desktop/stargate/3D_Models/trilat/trilat_disc_end_791_oneline.gcode"
-TOL = 0.004
+TOL = 0.05
 #: Moves shorter than this are folded into the next one.
 #:
 #: Ivy off the print: *"it stops extruding in stutters because of how we sliced
@@ -354,6 +354,9 @@ def main():
                     help="fan on layer 1 (adhesion)")
     ap.add_argument("--fan-bridge", type=int, default=255,
                     help="fan on the first solid layer over sparse infill")
+    ap.add_argument("--no-first-arcs", dest="first_arcs",
+                    action="store_false", default=True,
+                    help="emit layer 0 as straight moves only, like Orca does")
     ap.add_argument("--first-flow", type=float, default=1.0,
                     help="flow multiplier on layer 1")
     ap.add_argument("--ref", default=REF)
@@ -840,7 +843,12 @@ def main():
             c = np.vstack([lead[-1:], c])
             ws = np.concatenate([ws[:1], ws])
         st.setdefault("feat", set()).update(roles)
-        lay(c, ws, roles=roles, region=reg)
+        # ARCS OFF ON LAYER 0, as a single-variable test. The one hard
+        # difference left between our first layer and Orca's, after velocity
+        # and width and spacing and flow all came back identical: ours is 60%
+        # G2/G3 by length, Orca's first layer contains NOT ONE ARC.
+        lay(c, ws, roles=roles, region=reg,
+            arcs=(a.first_arcs if li == 0 else True))
 
         st["wmin"] = min(st["wmin"], float(ws.min()))
         st["wmax"] = max(st["wmax"], float(ws.max()))
