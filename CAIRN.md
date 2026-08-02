@@ -162,12 +162,46 @@ not it. Undiagnosed. Compare an even and an odd layer's emitted G-code directly.
 layer, and a constant step per layer is a helix. Needs a non-repeating walk,
 still bounded under a bead so joins stay tight.
 
+*Named properly, Aug 2 2026, from the maker's `art/the-angle-game/`.* Turn by a
+step that is a low-order **rational** fraction of a full turn and the marks land
+on a few rays with empty wedges between — radial spokes. That is what the seam
+is. Verified in her piece by packing score (minimum centre-to-centre spacing,
+golden = 100): 144° (=2/5) → 8, 120° → 5, 90° → 6, 137.0° → 65, **137.508° →
+100**, 137.7° → 66. The cure is an **irrational** — ideally most-irrational —
+fraction of a turn, whose continued fraction is all 1s and so is slowest of all
+to be approximated by a fraction, i.e. never lines up into a spoke.
+
+The naive version of this is ALREADY TRIED AND WRONG, and the reason is in
+`slice_field.py:323`: rotating the *start angle* by the golden angle per layer
+scattered the seam beautifully and broke the part, because moving the start
+angle moves BOTH ends of the curve — consecutive layers stopped meeting, 1
+travel became 18, worst join 0.00 → **39.48 mm**. So the fix is not to scatter.
+Today the join walks by a constant arc step, `ang += (w * 0.6) / max(r, w)`,
+which keeps every join inside a bead — right constraint, wrong number. The
+untried move is to keep that magnitude bound and make the step's *fraction of a
+turn* irrational rather than constant: same guarantee that no join moves more
+than 0.6 bead, no repeat period, no helix. On a short part it does not matter —
+11 layers × 0.35 mm walks under 4 mm of a 122 mm circumference and never wraps.
+It matters on anything tall, which is where the seam is actually visible.
+
 **Three or more holes.** A nest of complete wall rings can only be ENTERED ONCE
 — going in and back out crosses the rings you passed — so each hole's walls must
 be an END of the stroke, and a stroke has two ends. Two holes work. Three need
 Ivy's **leapfrog**: layer n takes holes A and B, layer n+1 takes B and C, so the
 stroke walks the holes across layers. The poker chips (1/2/3/5 holes) are the
 test suite for exactly this.
+
+**Coverage — and how much of the void is MANDATORY.** 97.10 / 95.95 / 95.60 /
+94.84% as holes go 1→5; 34.0 → 54.4 mm² of void on a mid layer. Before chasing
+it, get the floor: a bead of finite width packed into a region with corners
+CANNOT reach everything, and the leftover is a computable quantity, not a
+defect. The maker's `art/the-integer-gasket/` is the clean statement of the
+shape of that argument — fill every gap with the largest disc that fits, forever,
+and what is left over is a definite residual set (there, a fractal of dimension
+≈1.3057). Same question here: given a minimum extrudable bead width, what is the
+largest fraction of a 5-hole chip layer that any path could cover? Until that
+number exists, "5% void" is not known to be a bug. Compute the floor first, then
+spend effort only on the gap between the floor and us.
 
 **Islands.** Genuinely disconnected regions must break the bead — but that IS
 the claim holding, not failing: the object is disconnected there. One break per
@@ -196,6 +230,18 @@ Every one of these produced a confident wrong conclusion:
 
 Rule: measure the emitted G-code, sample the arcs, count only extruding moves,
 and never select a population using the quantity you are about to measure.
+
+**Suspected, NOT yet measured (Aug 2 2026) — two coverage numbers exist and they
+are not the same instrument.** `verify_poker_chip.py` measures the bead width
+off the E values (0.589 mm) and reports coverage from that. `fill/solve.py:54`
+scores candidates with `LineString(p).buffer(w * 0.5, cap_style=2,
+join_style=2)` — a **fixed** `w`, against an emitter that lays variable-width
+beads, which is already in the list above as its own lie; and **mitre** joins,
+whose default 5.0 limit lets a sharp direction change throw a spike well past
+where plastic actually is. Both push the solver's coverage UP. If the solver is
+selecting paths on an inflated number, it is optimising the wrong thing. Check
+it by re-scoring one layer with `join_style=1` (round) and the measured 0.589,
+and see how far the number moves before trusting either.
 
 ## Licence
 

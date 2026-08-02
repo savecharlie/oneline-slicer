@@ -28,14 +28,14 @@ layer, 34.0 -> 54.4 mm^2 of void, because more boundaries mean more corners a
 0.589 mm bead cannot reach. That is the open problem now, not the bead
 stopping. See the poker_chips README for the full measurement.
 
-The rim is FLUTED rather than notched -- r(theta) = R0 + A*cos(24*theta), 0.7 mm
-peak to valley. Two reasons, one for the hand and one for the slicer. The hand
-gets a rim it can grip and riffle. The slicer gets 24 curvature reversals per
-layer on an EXACT wall, which is the defect the coin already exposed: the outer
-wall was going through Douglas-Peucker at 0.05 mm and laying 50-micron flats on
-the curved half. A flute is that test with nowhere to hide, and it adds no new
-boundary -- the outer ring is still one closed curve, so it does not move the
-part up the ladder. It only makes the rung harder.
+The rim is PLAIN ROUND (FLUTES = 0). It was fluted for one draft -- r(theta) =
+R0 + A*cos(24*theta) -- on the argument that 24 curvature reversals per layer is
+a harder exact-wall test. Ivy killed it: *"they should be round not bumpy to
+show the flaws."* A scalloped rim hides the seam, wall wobble, z-banding, and
+the 50-micron Douglas-Peucker flats the coin already exposed; a smooth constant
+curve is where a 0.05 mm simplification tolerance has nowhere to hide. Left
+parametric -- set FLUTES and FLUTE_DEPTH to get the torture test back once the
+plain wall is trusted.
 
 Built without a single boolean. Four cross-sections (0, c, T-c, T), the outer
 two offset inward by the chamfer along each vertex's own miter bisector, all

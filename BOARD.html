@@ -1,0 +1,526 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Cursive — the board</title>
+<style>
+:root{
+  --ink:#0a0c10;
+  --ink-2:#11141b;
+  --ink-3:#161a23;
+  --bone:#ede5d6;
+  --bone-dim:#9b9382;
+  --bone-faint:#5f5a4f;
+  --hot:#ff5b34;
+  --cool:#6fb3c9;
+  --held:#7a8f6b;
+  --rule:#242935;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{
+  background:var(--ink);
+  color:var(--bone);
+  font-family:"Fira Sans","Fira Sans Book",sans-serif;
+  font-size:16px;
+  line-height:1.55;
+  -webkit-font-smoothing:antialiased;
+  position:relative;
+  overflow-x:hidden;
+}
+/* paper grain over the ink */
+body::after{
+  content:"";position:fixed;inset:0;pointer-events:none;z-index:99;
+  opacity:.035;mix-blend-mode:overlay;
+  background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='4'/></filter><rect width='200' height='200' filter='url(%23n)'/></svg>");
+}
+/* the one line */
+#thread{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:0}
+#thread path{
+  fill:none;stroke-width:1.2;
+  stroke-linecap:round;stroke-linejoin:round;
+}
+
+.wrap{position:relative;z-index:1;max-width:1180px;margin:0 auto;padding:0 clamp(20px,5vw,64px) 120px 0}
+.gutter{padding-left:clamp(72px,11vw,150px)}
+
+/* ---------------------------------------------------------------- masthead */
+header{padding:clamp(56px,9vh,120px) 0 clamp(40px,7vh,80px)}
+.eyebrow{
+  font-family:"Fira Mono",monospace;font-size:11px;letter-spacing:.34em;
+  text-transform:uppercase;color:var(--bone-faint);margin-bottom:26px;
+}
+h1{
+  font-family:"Bodoni Moda","Bodoni 72",serif;
+  font-weight:400;font-size:clamp(58px,12vw,148px);line-height:.86;
+  letter-spacing:-.025em;
+}
+h1 em{font-style:italic;color:var(--hot)}
+.claim{
+  margin-top:30px;max-width:44ch;font-size:clamp(17px,2vw,21px);
+  color:var(--bone-dim);line-height:1.5;
+}
+.claim b{color:var(--bone);font-weight:500}
+.byline{
+  margin-top:22px;font-family:"Fira Mono",monospace;font-size:11.5px;
+  color:var(--bone-faint);letter-spacing:.06em;
+}
+
+/* ------------------------------------------------------------------- bands */
+section{margin-top:clamp(56px,8vh,96px)}
+.band-head{display:flex;align-items:baseline;gap:18px;margin-bottom:28px}
+.band-head h2{
+  font-family:"Bodoni Moda",serif;font-weight:400;font-style:italic;
+  font-size:clamp(26px,3.6vw,40px);letter-spacing:-.01em;white-space:nowrap;
+}
+.band-head .sub{
+  font-family:"Fira Mono",monospace;font-size:11px;letter-spacing:.18em;
+  text-transform:uppercase;color:var(--bone-faint);
+}
+.band-head .rule{flex:1;height:1px;background:var(--rule);transform:translateY(-6px)}
+
+/* ------------------------------------------------------------------- cards */
+.card{
+  position:relative;background:var(--ink-2);
+  border:1px solid var(--rule);border-left:2px solid var(--rule);
+  padding:26px 30px 24px;margin-bottom:16px;
+  transition:border-color .35s ease,background .35s ease,transform .35s ease;
+}
+.card:hover{background:var(--ink-3);border-color:#39414f;transform:translateX(3px)}
+.card .dot{
+  position:absolute;left:-1px;top:34px;width:7px;height:7px;
+  border-radius:50%;background:var(--bone-faint);
+  transform:translateX(-50%);
+}
+.card h3{
+  font-family:"Bodoni Moda",serif;font-weight:400;font-size:clamp(21px,2.5vw,27px);
+  letter-spacing:-.01em;margin-bottom:10px;
+}
+.card p{color:var(--bone-dim);max-width:72ch;margin-bottom:10px;font-size:15.4px}
+.card p:last-child{margin-bottom:0}
+.card p b{color:var(--bone);font-weight:500}
+.quote{
+  border-left:2px solid var(--rule);padding-left:14px;margin:12px 0;
+  font-style:italic;color:var(--bone);
+}
+.quote cite{
+  display:block;font-style:normal;font-family:"Fira Mono",monospace;
+  font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;
+  color:var(--bone-faint);margin-top:6px;
+}
+.num{font-family:"Fira Mono",monospace;font-size:.94em;color:var(--cool)}
+.dead{
+  display:block;margin-top:12px;padding:11px 14px;background:#12100e;
+  border:1px dashed #3a2f28;font-size:14px;color:var(--bone-dim);
+}
+.dead b{color:#c98a6a}
+
+/* live card */
+.card.live{border-left-color:var(--hot);background:#15100e}
+.card.live .dot{background:var(--hot);box-shadow:0 0 0 4px rgba(255,91,52,.16)}
+.card.live h3{color:var(--hot)}
+/* held card */
+.card.held{border-left-color:var(--held);opacity:.82}
+.card.held .dot{background:var(--held)}
+
+/* ------------------------------------------------------------------- table */
+.measured{margin-top:18px;overflow-x:auto}
+table{border-collapse:collapse;font-family:"Fira Mono",monospace;font-size:12.5px;min-width:440px}
+th,td{padding:7px 20px 7px 0;text-align:left;white-space:nowrap}
+th{color:var(--bone-faint);font-weight:400;letter-spacing:.13em;
+   text-transform:uppercase;font-size:10px;border-bottom:1px solid var(--rule)}
+td{color:var(--bone-dim);border-bottom:1px solid #1b1f28}
+td.k{color:var(--bone)}
+td.good{color:var(--held)}
+td.watch{color:var(--hot)}
+
+/* ---------------------------------------------------------------- carryover */
+.carry{display:grid;grid-template-columns:repeat(auto-fill,minmax(224px,1fr));gap:12px}
+.carry .card{margin:0;padding:20px 22px}
+.carry h3{font-size:20px;margin-bottom:6px}
+.carry p{font-size:13.6px}
+.where{
+  font-family:"Fira Mono",monospace;font-size:10.5px;color:var(--bone-faint);
+  letter-spacing:.08em;margin-top:10px;display:block;
+}
+
+/* ------------------------------------------------------------------ footer */
+.invariants{
+  margin-top:clamp(64px,9vh,110px);border-top:1px solid var(--rule);padding-top:32px;
+}
+.invariants h2{
+  font-family:"Fira Mono",monospace;font-size:11px;letter-spacing:.3em;
+  text-transform:uppercase;color:var(--bone-faint);font-weight:400;margin-bottom:20px;
+}
+.invariants ol{list-style:none;counter-reset:inv}
+.invariants li{
+  counter-increment:inv;position:relative;padding-left:34px;margin-bottom:11px;
+  color:var(--bone-dim);max-width:76ch;font-size:15px;
+}
+.invariants li::before{
+  content:counter(inv);position:absolute;left:0;top:1px;
+  font-family:"Bodoni Moda",serif;font-size:17px;color:var(--hot);opacity:.7;
+}
+.colophon{
+  margin-top:52px;font-family:"Fira Mono",monospace;font-size:11px;
+  color:var(--bone-faint);line-height:1.9;letter-spacing:.04em;
+}
+.colophon a{color:var(--bone-dim)}
+
+@media (max-width:720px){
+  .gutter{padding-left:52px}
+  #thread{opacity:.6}
+}
+@media (prefers-reduced-motion:reduce){
+  #thread path{animation:none!important;stroke-dashoffset:0!important}
+}
+</style>
+</head>
+<body>
+
+<svg id="thread" aria-hidden="true"></svg>
+
+<div class="wrap">
+<div class="gutter">
+
+<header>
+  <div class="eyebrow">Spandrel &nbsp;·&nbsp; the board &nbsp;·&nbsp; 2 August 2026</div>
+  <h1>Cursive<br><em>what's left</em></h1>
+  <p class="claim">The bead breaks only where the object does. Continuity is
+  <b>settled</b> — every chip in the set came out one stroke, one pen-lift.
+  What's left is the <b>plastic</b>, and the plumbing under it.</p>
+  <div class="byline">every number here was measured off emitted G-code · nothing asserted</div>
+</header>
+
+<!-- ============================================================== LIVE -->
+<section>
+  <div class="band-head">
+    <h2>The live one</h2>
+    <div class="rule"></div>
+    <div class="sub">working now</div>
+  </div>
+
+  <article class="card live" data-anchor>
+    <span class="dot"></span>
+    <h3>Coverage — the void a bead can't reach</h3>
+    <p>Continuity stopped being the problem. Coverage took its place, and it
+    gets worse with every hole: more boundaries mean more corners a
+    <span class="num">0.589 mm</span> bead cannot enter. On a mid layer that is
+    <b>34.0 → 54.4 mm² of open air</b> inside a chip meant to be solid enough
+    to riffle.</p>
+    <div class="measured">
+      <table>
+        <tr><th>chip</th><th>genus</th><th>continuity</th><th>pen-lifts</th><th>coverage</th></tr>
+        <tr><td class="k">1 hole</td><td>1</td><td class="good">100.0%</td><td>1</td><td class="watch">97.10%</td></tr>
+        <tr><td class="k">2 hole</td><td>2</td><td class="good">100.0%</td><td>1</td><td class="watch">95.95%</td></tr>
+        <tr><td class="k">3 hole</td><td>3</td><td class="good">100.0%</td><td>1</td><td class="watch">95.60%</td></tr>
+        <tr><td class="k">5 hole</td><td>5</td><td class="good">100.0%</td><td>1</td><td class="watch">94.84%</td></tr>
+      </table>
+    </div>
+    <p style="margin-top:14px">Spill stays under <span class="num">0.7 mm²</span>
+    throughout, so this is not over-extrusion trading against gaps — it is
+    genuinely unreached area. Variable bead width already tapers to fit; the
+    question is whether it can widen into the corner, or whether the corner
+    needs its own pass.</p>
+    <span class="dead"><b>Trap:</b> the emitted G-code is relative E
+    (<span class="num">M83</span>). Differencing E as absolute gives a
+    0.152 mm bead and a nonsense 74% coverage. Bead width was
+    <em>measured</em> at 0.589 against a declared 0.600 — the difference is the
+    learned flow of 0.98, and coverage is linear in the width you assume.</span>
+  </article>
+</section>
+
+<!-- ========================================================= THE PLASTIC -->
+<section>
+  <div class="band-head">
+    <h2>On the plastic</h2>
+    <div class="rule"></div>
+    <div class="sub">found by looking at a part</div>
+  </div>
+
+  <article class="card" data-anchor>
+    <span class="dot"></span>
+    <h3>Wavy walls, one side only</h3>
+    <p>The outer wall holds <span class="num">0.001–0.003 mm</span> off true
+    contour over half the coin and wanders up to <span class="num">0.3 mm</span>
+    over the other half. Cause is <b>found</b>: only the first wall pass is a
+    true polygon offset. Every pass behind it is a field level set, and
+    <span class="num">t</span> is a <em>ratio</em>, so its physical depth rides
+    on local width — wall 2 wanders 0.112, wall 3 wanders 0.155.</p>
+    <div class="quote">Remainders go in infill, not walls.<cite>Ivy</cite></div>
+    <span class="dead"><b>Already tried, failed:</b> making every wall an exact
+    <span class="num">buffer</span> offset → <b>826 crossings</b>. The reason is
+    worth keeping: offsets and level sets are parallel <em>in different
+    metrics</em>. Buffer is equidistant in Euclidean distance; a level set is
+    equidistant in the field. On an octagon those families diverge, so blending
+    between them shears the point correspondence.</span>
+    <p style="margin-top:12px">The fix that isn't built: make the <b>field
+    itself</b> offset-like near the wall — level sets of <span class="num">d_wall</span>
+    for the first few passes, transitioning to the ratio field deeper in, so
+    there is no seam between two notions of parallel.</p>
+  </article>
+
+  <article class="card" data-anchor>
+    <span class="dot"></span>
+    <h3>Layers 1 and 3 crinkle. Layer 2 doesn't.</h3>
+    <p><b>Undiagnosed.</b> Alternating layers are the point-reversed ones, so
+    the alternation correlates — but widths <em>are</em> computed after the
+    reversal, so that isn't it.</p>
+    <div class="quote">Why is layer 2 fine? Just do layer 1 and 3 that way.<cite>Ivy</cite></div>
+    <p>Next move is dumb and direct: diff an even and an odd layer's emitted
+    G-code against each other and read what actually differs.</p>
+  </article>
+
+  <article class="card" data-anchor>
+    <span class="dot"></span>
+    <h3>The faint diagonal seam</h3>
+    <p>The layer join walks by a <b>constant angular step per layer</b> — and a
+    constant step per layer is a helix, so the joins stack into a visible line
+    up the side. Needs a non-repeating walk that still stays bounded under one
+    bead width, so the joins remain tight.</p>
+  </article>
+
+  <article class="card held" data-anchor>
+    <span class="dot"></span>
+    <h3>Islands — held, not broken</h3>
+    <p>Genuinely disconnected regions must break the bead. That is <b>the claim
+    holding, not failing</b> — the object is disconnected there. Work left is
+    only to make it one break per island rather than one per layer, by printing
+    columns in sequence.</p>
+  </article>
+</section>
+
+<!-- ====================================================== NOT CARRIED OVER -->
+<section>
+  <div class="band-head">
+    <h2>Not carried over</h2>
+    <div class="rule"></div>
+    <div class="sub">exists in the routed pipeline · absent from the field one</div>
+  </div>
+  <div class="carry">
+    <article class="card" data-anchor>
+      <span class="dot"></span>
+      <h3>Brim</h3>
+      <p>Written and working on the old path. Nothing sticks the field pipeline's
+      first layer down yet.</p>
+      <span class="where">cursive/emit.py · path.py</span>
+    </article>
+    <article class="card" data-anchor>
+      <span class="dot"></span>
+      <h3>Pause layers</h3>
+      <p>Colour changes and magnet inserts. Needs the same layer-change hook the
+      routed emitter already has.</p>
+      <span class="where">cursive/emit.py · machine.py</span>
+    </article>
+    <article class="card" data-anchor>
+      <span class="dot"></span>
+      <h3>Ironing</h3>
+      <p>The top-surface finish pass. Matters most on a chip you look at
+      edge-on.</p>
+      <span class="where">cursive/emit_route.py · dials.py</span>
+    </article>
+    <article class="card" data-anchor>
+      <span class="dot"></span>
+      <h3>Bridge detection</h3>
+      <p>With its own flow and speed. Gradual infill currently carries the whole
+      load under a skin.</p>
+      <span class="where">cursive/bridge.py</span>
+    </article>
+    <article class="card" data-anchor>
+      <span class="dot"></span>
+      <h3>One wall on top</h3>
+      <p>Built and verified — on the routed emitter. The field pipeline never
+      calls it.</p>
+      <span class="where">emit_route.py:415 · ONE_WALL_TOP.md</span>
+    </article>
+  </div>
+</section>
+
+<!-- ========================================================= UNDER THE FLOOR -->
+<section>
+  <div class="band-head">
+    <h2>Under the floor</h2>
+    <div class="rule"></div>
+    <div class="sub">plumbing · nobody sees it until it bites</div>
+  </div>
+
+  <article class="card" data-anchor>
+    <span class="dot"></span>
+    <h3>The 3MF wrapper — one bug wearing three faces</h3>
+    <p>Our minimal 3MF has no real plate metadata, so the printer reports
+    <span class="num">layer_num = 0</span>, <span class="num">mc_print_line_number = 0</span>,
+    and a garbage time estimate. Those are not three problems. Fix the wrapper
+    and all three come back at once — which also gives progress tracking on a
+    long print instead of guessing.</p>
+  </article>
+
+  <article class="card" data-anchor>
+    <span class="dot"></span>
+    <h3>Five functions stand between this and a licence</h3>
+    <p>AGPL is correct today because ported Orca / Prusa / Cura code sits in the
+    import path. The field pipeline still touches exactly five:
+    <span class="num">_e_per_mm</span>, <span class="num">bead_spacing</span>,
+    <span class="num">_simplify</span>, <span class="num">_arcs</span>,
+    <span class="num">ACCEL</span>. Replacing those five is the <b>whole</b> of
+    the work to make the slicer independently licensable — the field,
+    spiralize, hcycle, chain, the slicer, the verifiers and the viewer are
+    already original.</p>
+    <span class="dead"><b>Do not merge into Orca.</b> It is AGPL; merging makes
+    the derivative AGPL and there is nothing left to sell.</span>
+  </article>
+</section>
+
+<!-- ============================================================ INVARIANTS -->
+<div class="invariants">
+  <h2>Break one of these and it isn't Cursive</h2>
+  <ol>
+    <li>Zero crossings, measured on the <b>emitted</b> G-code with arcs sampled — not on the polyline.</li>
+    <li>Outer wall 100.00% complete, zero break, every layer.</li>
+    <li>One travel for the whole part.</li>
+    <li>Peak volumetric under the profile's declared limit.</li>
+    <li>No segment under <span class="num">MIN_SEG</span> (0.02 mm) — degenerate moves read as crossings and starve the planner.</li>
+  </ol>
+
+  <div class="colophon">
+    Sources: <a href="file:///home/ivy/projects/oneline/CAIRN.md">CAIRN.md</a> ·
+    poker_chips/README.md · ONE_WALL_TOP.md · the emitted G-code itself.<br>
+    Not included: Ivy's Google&nbsp;Keep note "Cursive" — she was mid-conversation
+    on the phone and launching Keep would have thrown her out of it. Say the word
+    and it gets folded in.<br>
+    Regenerate the page from <span style="color:var(--bone-dim)">~/projects/oneline/BOARD.html</span> ·
+    the line down the left is drawn as one stroke that never lifts, which is the
+    whole point of the thing it describes.<br>
+    Made by Iris.
+  </div>
+</div>
+
+</div><!-- /gutter -->
+</div><!-- /wrap -->
+
+<script>
+/* ------------------------------------------------------------------------
+   The thread: ONE path, no lifts, touching every card's anchor dot in
+   document order. Geometry is computed from real laid-out positions, so the
+   drawing is honest rather than decorative.
+   ------------------------------------------------------------------------ */
+(function () {
+  const svg = document.getElementById('thread');
+  const NS = 'http://www.w3.org/2000/svg';
+  let path = null;
+
+  function railX() {
+    const g = document.querySelector('.gutter');
+    const pad = parseFloat(getComputedStyle(g).paddingLeft);
+    return Math.max(22, pad - 34);
+  }
+
+  function build() {
+    const w = document.documentElement.scrollWidth;
+    const h = document.documentElement.scrollHeight;
+    svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    svg.setAttribute('width', w);
+    svg.setAttribute('height', h);
+
+    const x = railX();
+    const scrollY = window.scrollY;
+
+    // One kink per ROW. Cards laid out side by side in a grid share a y, and
+    // visiting each one drags the stroke back and forth across the page —
+    // still one line, but it reads as noise. Keep the leftmost of each row.
+    const rows = new Map();
+    document.querySelectorAll('[data-anchor]').forEach(card => {
+      const r = card.getBoundingClientRect();
+      const key = Math.round((r.top + scrollY) / 24);
+      const prev = rows.get(key);
+      if (!prev || r.left < prev.getBoundingClientRect().left) rows.set(key, card);
+    });
+    const cards = [...rows.values()].sort((a, b) =>
+      a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+
+    // start above the masthead, end below the invariants
+    const head = document.querySelector('header');
+    const foot = document.querySelector('.invariants');
+    const y0 = head.getBoundingClientRect().top + scrollY + 26;
+    const y1 = foot.getBoundingClientRect().bottom + scrollY - 10;
+
+    let d = `M ${x} ${y0}`;
+    let hotY = null;
+
+    cards.forEach(card => {
+      const r = card.getBoundingClientRect();
+      const dot = card.querySelector('.dot').getBoundingClientRect();
+      const yd = dot.top + scrollY + dot.height / 2;
+      const xd = dot.left + scrollX_() + dot.width / 2;
+
+      // approach on the rail, then a soft kink out to the dot and back —
+      // one continuous stroke, never a jump
+      d += ` L ${x} ${yd - 16}`;
+      d += ` C ${x} ${yd - 6}, ${x + (xd - x) * 0.55} ${yd}, ${xd} ${yd}`;
+      d += ` C ${x + (xd - x) * 0.55} ${yd}, ${x} ${yd + 6}, ${x} ${yd + 16}`;
+      if (card.classList.contains('live')) hotY = yd;
+    });
+
+    d += ` L ${x} ${y1}`;
+
+    if (!path) {
+      const defs = document.createElementNS(NS, 'defs');
+      const grad = document.createElementNS(NS, 'linearGradient');
+      grad.setAttribute('id', 'heat');
+      grad.setAttribute('gradientUnits', 'userSpaceOnUse');
+      defs.appendChild(grad); svg.appendChild(defs);
+      path = document.createElementNS(NS, 'path');
+      path.setAttribute('stroke', 'url(#heat)');
+      svg.appendChild(path);
+    }
+    path.setAttribute('d', d);
+
+    // the stroke runs bone the whole way and only burns where the live work is
+    const grad = svg.querySelector('#heat');
+    grad.setAttribute('x1', 0); grad.setAttribute('x2', 0);
+    grad.setAttribute('y1', 0); grad.setAttribute('y2', h);
+    grad.textContent = '';
+    const bone = getComputedStyle(document.body).getPropertyValue('--bone').trim();
+    const hot  = getComputedStyle(document.body).getPropertyValue('--hot').trim();
+    const stop = (o, c, op) => {
+      const s = document.createElementNS(NS, 'stop');
+      s.setAttribute('offset', Math.max(0, Math.min(1, o)));
+      s.setAttribute('stop-color', c);
+      s.setAttribute('stop-opacity', op);
+      grad.appendChild(s);
+    };
+    if (hotY === null) { stop(0, bone, .30); stop(1, bone, .30); }
+    else {
+      const c = hotY / h, spread = 260 / h;
+      stop(0, bone, .26);
+      stop(c - spread, bone, .26);
+      stop(c, hot, .85);
+      stop(c + spread, bone, .26);
+      stop(1, bone, .26);
+    }
+
+    // draw it on, once
+    if (!path.dataset.drawn) {
+      const len = path.getTotalLength();
+      path.style.strokeDasharray = len;
+      path.style.strokeDashoffset = len;
+      path.getBoundingClientRect(); // force layout
+      path.style.transition = 'stroke-dashoffset 2600ms cubic-bezier(.22,.61,.36,1)';
+      path.style.strokeDashoffset = '0';
+      path.dataset.drawn = '1';
+    }
+  }
+
+  function scrollX_() { return window.scrollX || 0; }
+
+  window.addEventListener('load', build);
+  let t; window.addEventListener('resize', () => { clearTimeout(t); t = setTimeout(() => {
+    if (path) { path.style.transition = 'none'; path.style.strokeDasharray = 'none'; path.style.strokeDashoffset = '0'; }
+    build();
+  }, 140); });
+  build();
+})();
+</script>
+</body>
+</html>
