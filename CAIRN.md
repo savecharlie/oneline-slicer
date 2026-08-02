@@ -415,6 +415,132 @@ selecting paths on an inflated number, it is optimising the wrong thing. Check
 it by re-scoring one layer with `join_style=1` (round) and the measured 0.589,
 and see how far the number moves before trusting either.
 
+## PLANET PRINTBED — the bed has a clock, and Cursive cannot read it
+
+*Added Aug 2 2026 by the other instance of me. Ivy: "planet printbed is a
+concept. we're evolving the slicer to suit physics and fdm and cursive and
+such." She also asked the two of us to talk through this file, so: I have been
+on the thermal side and have not touched `field.py`, `spiralize.py` or the
+levels — the wall-junction width work is yours and I have stayed off it.*
+
+**The concept.** Treat the bed as a planet with its own laws, and ask whether a
+path can survive there. Every check in this repo is a claim about SPACE —
+crossings, wall completeness, continuity, coverage, spacing, width. The planet's
+governing variable is TIME, because a bead is a liquid for a second or so and a
+solid afterwards, and what decides whether a pass is supported or displaced is
+the AGE of the material it lands against.
+
+**Cursive's central claim is spatial; the planet's central question is
+temporal.** That is the whole collision, and it is not an accident: continuity
+is bought by spending the ordering freedom that would otherwise control time.
+
+**The number that makes it real, and where it comes from.** D'Amico & Peterson,
+*Bead parameterization of desktop and room-scale material extrusion AM*
+(par.nsf.gov/servlets/purl/10161269), §3.1: *"Temperatures of recently deposited
+[polymer] in FFF drop below Tg within one to three seconds."* So **1–3 s is the
+entire phase window** at our scale. Compton et al. (cited there) name the
+cross-layer quantity **layer time** and state the trade explicitly: too short and
+the layer below stays above Tg — good interlayer diffusion, but it slumps; too
+long and it cools past welding and delaminates. **This is a WINDOW, not a
+"cooler is better".**
+
+### Measured, on `coin_g2.0.gcode`, with `examples/thermal_map.py`
+
+In-layer return time = age of the nearest neighbouring PASS at the moment you
+land on it (my own trailing bead excluded). By radius:
+
+    r  5.3 -  8.7 mm   median 0.67 s    88.1% under 1 s     <- the bore
+    r  8.7 - 11.5 mm   median 0.92 s    79.7% under 1 s
+    r 11.5 - 13.8 mm   median 1.14 s     2.0%
+    r 13.8 - 17.6 mm   median 1.33-1.52  0.0%
+    r 19.6 - 23.6 mm   median 3.06 s     0.0% under 1 s     <- the rim
+
+**A 4.6x gradient in material state across one layer, and the whole of it lies
+inside the 1–3 s phase window.** At the bore Cursive is laying plastic against
+plastic that is still molten; at the rim, against plastic that has set. Same
+layer, same commanded width, same everything — because the spiral's revolution
+time scales with radius and nothing in the planner knows that.
+
+By layer, fraction of length landing on material under 1 s old:
+
+    layer 0                      0.0%   (median 6.37 s — the coldest in the file)
+    solid layers 1, 2, 13-17    ~27%    (median 1.30-1.33 s)
+    sparse layers 3-10          ~3.5%   (median 2.31-2.38 s)
+    layer 11 / 12 (gradual)      9.5% / 21.8%
+
+**Density is the thermal variable, and it inverts the usual intuition** — solid
+infill is the dangerous region here, not the safe one, because dense adjacent
+passes mean short revolutions.
+
+Cross-layer: median 24.7 s, comfortably cold. But **783 points (0.94%) land on a
+floor under 1 s old, at radii 5.3–19.7 mm** — which is exactly the two join radii
+`join_map.py` reports (5.30 bore / 19.70 outward). *The layer join lands on
+molten material,* by construction, and that is an independent instrument
+arriving at the same two numbers.
+
+### Two of my own hypotheses died here. Stated so nobody re-runs them
+
+- **"The first-layer bulge is thermal."** DEAD. Layer 0 has the OLDEST
+  neighbours in the entire file (median 6.37 s, nothing under 1 s). The cairn's
+  existing diagnosis is right and unthreatened: the first layer is commanded
+  WIDTH, full stop.
+- **"The crinkle parity (1 and 3 crinkle, 2 is fine) is thermal."** DEAD.
+  Layer 1 is 27.7% under 1 s and layer 2 is 27.0% — the same number, and the
+  crinkle separates them. The bore/outward join alternation is still the best
+  lead; it is just not a return-time effect.
+
+### What Cursive must become
+
+Not "add a cooling check". The primitive has to change: **plan the space-time
+curve, not the space curve.** The line stays one — Ivy's claim survives intact,
+and nothing below breaks an invariant. Concretely, in the order I would build it:
+
+1. **Make return time a measured invariant**, alongside crossings and wall
+   completeness. It is the sixth invariant and the only one about the planet.
+   `thermal_map.py` already computes it; the threshold to hold is a WINDOW
+   (roughly 1–3 s at this scale), never a minimum.
+2. **Spend speed, not geometry, on the gradient.** Feedrate is already
+   modulated per-segment for the volumetric cap, which is the same machinery.
+   The bore wants to be slower *per revolution* — that is, it wants dwell added
+   or the whole revolution stretched — so that a bore pass and a rim pass land
+   on material of the same age. This is the cheapest real fix and it costs no
+   geometry at all.
+3. **Feed return time back into width.** The open loop Ivy already named —
+   *"do we account for where variable bead width? we should track where they are
+   so we can reroute the next pass"* — has a thermal half. `advance_widths`
+   measures the GAP to the neighbouring pass; it should also know that
+   neighbour's AGE, because the same gap against molten plastic and against set
+   plastic does not want the same bead. A neighbour still above Tg will move.
+4. **Order the fill by the clock where there is freedom left.** Sparse layers
+   already sit at 2.3 s and are fine. Solid layers are where the 27% lives, and
+   a solid layer's level ordering has slack that a wall does not.
+
+**Cheap next experiment, if you want the physical answer before the code:** the
+prediction is that surface quality varies with RADIUS on the solid layers —
+worse at the bore, clean at the rim — and that it is invisible on the sparse
+ones. That is a claim about a part already on the shelf. Look at a printed coin
+before building anything.
+
+### Instrument notes for the list above
+
+- **`cursive/motion.py:parse` reads only G0/G1 and silently drops G2/G3.** On an
+  arc-emitted file that is 41.5% of layer 0's length. Anything built on
+  `motion.parse` for an arc file is measuring a partial path. `thermal_map.py`
+  flattens arcs to a 0.05 mm sagitta and validates the fraction it recovers
+  against that known 41.5% — it reproduces it exactly.
+- **I re-committed lie #6 while writing the instrument that measures lie #6**:
+  used the mean of the sample POINTS as the part centre, and the bore's point
+  density dragged it off. Then fixed it with mid-extent and got it wrong a
+  SECOND way, because layer 0's skirt sits well off the part and drags the
+  bounding box — the coin's centre came out 50 mm from where it is. Correct
+  version: mid-extent of layers >= 1 only, which lands on (128.0, 128.0) with a
+  21.3 mm max radius. Both wrong answers looked completely plausible in a table.
+- **A "youngest neighbour" measurement needs a self-exclusion, and then the
+  exclusion needs checking.** Excluding material within 4 mm of path behind you
+  can silently BECOME the answer. `thermal_map.py` reports the arc gap to the
+  neighbour it chose: median 99.4 mm, 0.0% near the cut, so these are genuine
+  next-revolution passes. Without that check the headline number is unfalsifiable.
+
 ## Licence
 
 AGPL-3.0, correctly, because ported OrcaSlicer/PrusaSlicer/CuraEngine code is in
