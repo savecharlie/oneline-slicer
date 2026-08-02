@@ -561,7 +561,8 @@ def main():
         # removes the 4 Hz modulation she can see and is not proven to remove
         # the scale. Do not promise her it will.
         ws = F.advance_widths(c, w, layer, nominal=sp,
-                              wmax=None if (is_solid and li > 0) else w)
+                              wmax=None if (is_solid and li > 0) else w,
+                              walls=walls_ls)
         # A WALL IS ONE WIDTH. `advance_widths` sets every bead from the real
         # gap to its neighbour, which is right in the fill -- it closes gaps
         # nobody sees -- and wrong on a surface, where the width IS what you
@@ -574,6 +575,26 @@ def main():
         roles = classify(c, walls_ls, w, sp, a.walls, is_solid, is_top)
         ws = np.array([w if "wall" in roles[min(k, len(roles) - 1)].lower()
                        else ws[k] for k in range(len(ws))], float)
+        # THE LAP AND THE WALL SHARE A LABEL, SO ROLE CANNOT SEPARATE THEM.
+        #
+        # Tried Aug 2 2026 and it BROKE THE VISIBLE SURFACE. The stroke laps
+        # onto the outer wall it just laid -- measured, a fill centreline 0.100
+        # mm from a wall centreline, two 0.6 beads with 0.5 mm of overlap, at
+        # full width. `advance_widths` computes the taper for it correctly
+        # (1948 points under 0.55 in isolation, floor 0.270); the pinning line
+        # above throws it away because `classify` calls everything within
+        # sp*(wall_loops-0.5) = 1.34 mm a wall.
+        #
+        # The attempted fix -- pin only the outer wall, cap everything else by
+        # its real clearance -- did the exact opposite of what it was for:
+        # outer wall width came out 0.337-0.600 where it must be 0.600, and the
+        # lap was untouched at 7.1%. Because the lapped points ARE TAGGED
+        # "Outer wall". Same string, so no role test can tell the surface you
+        # look at from the pass that has drifted on top of it.
+        #
+        # Separating them needs something other than the label: which
+        # REVOLUTION of the spiral a point belongs to, or its arc-length
+        # position between wall passes. Not attempted.
         if li == 0 and a.first_flow != 1.0:
             # WELD SIDEWAYS, BECAUSE SIDEWAYS IS ALL THERE IS.
             #

@@ -841,7 +841,7 @@ def bead_widths(curve, region, n, w, layer, pitch=0.08, wmin=None, wmax=None,
 
 
 def advance_widths(curve, w, layer, wmin=None, wmax=None, skip=None,
-                   nominal=None, slew=0.05):
+                   nominal=None, slew=0.05, walls=None):
     """Bead width from the ACTUAL gap to the neighbouring pass.
 
     Ivy, off the printed part: *"the outer walls still being too tall. you
@@ -899,6 +899,7 @@ def advance_widths(curve, w, layer, wmin=None, wmax=None, skip=None,
         far = np.abs(idx[i] - i) > skip
         if far.any():
             gaps[i] = d[i][far][0]
+
     W = np.clip(gaps + layer * (1.0 - math.pi / 4.0), wmin, wmax)
 
     # WIDTH CHANGES GRADUALLY OR NOT AT ALL. Ivy, off the printed surface:
@@ -930,6 +931,36 @@ def advance_widths(curve, w, layer, wmin=None, wmax=None, skip=None,
             for i in range(n - 2, -1, -1):             # backward
                 lim = slew * max(ds[i], 1e-6)
                 W[i] = min(max(W[i], W[i + 1] - lim), W[i + 1] + lim)
+
+    # THE SKIP WINDOW HIDES THE WALL, AND THE SLEW LIMITER ATE THE FIX.
+    #
+    # Ivy, off the print: *"of course it still bumping up against the wall
+    # because you didn't account for it or something."* Measured on layer 0:
+    # the closest a fill centreline came to a wall centreline was 0.100 mm --
+    # two 0.6 mm beads with 0.5 mm of overlap, laid at FULL WIDTH, with 7.1% of
+    # the fill overlapping the wall by more than 0.05 mm.
+    #
+    # Two bugs stacked. First, `skip` above excludes everything within ~2.5
+    # beads of ARC LENGTH along the curve so a point cannot measure its own
+    # bead -- and where the stroke LEAVES the wall it comes back alongside it
+    # within a short arc length, so the wall sits inside that window and `gaps`
+    # never sees it. Second, when the wall distance WAS folded into `gaps`, the
+    # slew limiter smoothed the taper straight back out: dropping 0.600 to the
+    # 0.270 floor needs 0.33 mm of width change, which at 0.05 mm/mm takes
+    # 6.6 mm of travel, and the overlap is only 1.8 mm long. The fix measured
+    # byte-identical to no fix at all.
+    #
+    # So the wall clamp goes AFTER the slew limiter and is not negotiable by
+    # it. A taper onto a wall is exactly where a fast change is wanted and it is
+    # the one place it cannot be seen -- it is under the bead that is already
+    # there. Ivy: *"it needs to know the size of the actual bead it makes and
+    # the plastic it leaves behind."* This is the smallest honest piece of that:
+    # the width now knows about the one bead we are certain of.
+    if walls is not None:
+        from shapely.geometry import Point
+        dw = np.array([walls.distance(Point(*p)) for p in c])
+        cap = np.clip(dw + layer * (1.0 - math.pi / 4.0), wmin, wmax)
+        W = np.minimum(W, cap)
 
     # per-SEGMENT width: the mean of its endpoints
     return 0.5 * (W[:-1] + W[1:])
