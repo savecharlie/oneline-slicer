@@ -84,13 +84,15 @@ RESOLUTION = 0.05
 #: A retrace shorter than this is laid again rather than skipped: keeping the
 #: bead alive is worth more than the crumb of doubled plastic.
 #:
-#: Raised from 1.2 mm once the rest of the stops were gone and these were what
-#: was left. ALL the retrace in the coin is about 37 mm against 28,900 mm of
-#: bead -- so re-laying every millimetre of it costs 0.13% more plastic and
-#: removes every remaining pause in the flow. Ivy has been unambiguous about
-#: which side of that trade she wants: "i don't just want to avoid lifts, i
-#: want to avoid stops in extrusion."
-RETRACE_MIN = 12.0
+#: I raised this to 12 mm to kill the last few pauses, reasoning that all the
+#: retrace in the part is ~37 mm against 28,900 of bead, so re-laying it costs
+#: 0.13% more plastic. The average was right and the argument was wrong: a
+#: retrace runs over plastic that is ALREADY THERE, so re-laying it is 100%
+#: over-extrusion exactly where it happens. Ivy, off the printed part: "the
+#: outer walls are raised compared to the middle of the top face." A percentage
+#: spread over a whole part says nothing about a ridge you can feel.
+#: Back to two bead widths -- short enough that a doubled bead is not a bump.
+RETRACE_MIN = 1.2
 
 
 def _simplify(pts, tol=RESOLUTION):

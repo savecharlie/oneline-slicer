@@ -41,8 +41,8 @@ import numpy as np
 def chords(region, spacing, resolution=0.05, centre=None):
     """The Archimedean spiral over `region`, clipped, as a list of polylines.
 
-    Returns the pieces in spiral order -- innermost first -- so a caller that
-    joins consecutive pieces is joining neighbours, never opposite sides.
+    Returns the pieces in the order the spiral runs, so a caller joining
+    consecutive pieces is joining neighbours on the same curve.
     """
     from shapely.geometry import LineString, Point
 
@@ -75,10 +75,22 @@ def chords(region, spacing, resolution=0.05, centre=None):
     parts = ([clipped] if clipped.geom_type == "LineString"
              else [g for g in getattr(clipped, "geoms", [])
                    if g.geom_type == "LineString"])
-    out = [np.asarray(g.coords, float) for g in parts if g.length > spacing * 0.25]
-    # spiral order: by the radius at which each piece begins
-    out.sort(key=lambda p: math.hypot(p[0][0] - cx, p[0][1] - cy))
-    return out
+    # KEEP THE ORDER THE SPIRAL ARRIVED IN.
+    #
+    # This used to sort the arcs by the radius they start at, which scrambles
+    # them out of spiral order: an arc that ends on the rim gets joined to one
+    # starting near the centre, and the link runs radially straight across
+    # everything already laid. Ivy, watching it print: "it's drawing lines from
+    # the edge to the center so it's continuous but that makes a speed bump. if
+    # we need chords and we're on the outer edge we need to start them on the
+    # outer edge."
+    #
+    # Clipping a LineString yields its pieces in order ALONG the line, so
+    # consecutive arcs are already neighbours on the same spiral, separated
+    # only by the gap where it stepped outside. Left alone, every join is short
+    # and stays at the edge where the curve broke.
+    return [np.asarray(g.coords, float)
+            for g in parts if g.length > spacing * 0.25]
 
 
 def _centre_of(region):
