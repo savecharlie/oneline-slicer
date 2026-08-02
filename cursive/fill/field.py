@@ -117,15 +117,28 @@ def build(region, pitch=0.08, offset_depth=0.0):
         # and wrote a header-only file with no error. Every part in the test
         # suite has a hole, which is why nothing ever caught it.
         #
-        # The medial axis is where a hole WOULD be if the part had one, so it is
-        # the same field with the same meaning -- 0 at every real wall, 1 at the
-        # centres -- and it is defined for any shape. This is exactly what
-        # `centred()` does; it simply was never on the path `one_line` takes.
-        from skimage.morphology import medial_axis
-        ridge, _ = medial_axis(inside, return_distance=True)
-        ridge = ridge & inside
-        if not ridge.any():
-            ridge = d_out >= (d_out.max() - pitch)
+        # THE CENTRAL POINT, NOT THE SKELETON. Ivy: *"you just have to treat the
+        # central point like a wall."*
+        #
+        # The first version of this used skimage's `medial_axis` -- the full
+        # branching skeleton -- on the reasoning that the medial axis is "where
+        # a hole would be". That works, in that the part slices, and it is
+        # WRONG in the way that matters: a skeleton BRANCHES, and the level sets
+        # of a distance-to-skeleton field change topology at every branch, so
+        # rings split and merge and the single stroke has to cross itself to get
+        # round them. Measured on the mushroom: 46 crossings against an
+        # invariant of zero.
+        #
+        # A single point does not branch. Its level sets are simple nested
+        # closed curves -- which is exactly the coin's bore, and exactly why the
+        # coin has always worked. So the second boundary is the part's deepest
+        # point: the maximum of the distance transform, the one place furthest
+        # from every wall. `centred()` still holds the general story for shapes
+        # that genuinely need several centres and median lines between them.
+        peak = np.unravel_index(np.argmax(np.where(inside, d_out, -1.0)),
+                                d_out.shape)
+        ridge = np.zeros_like(inside, dtype=bool)
+        ridge[peak] = True
         d_in = distance_transform_edt(~ridge) * pitch
 
     with np.errstate(invalid="ignore", divide="ignore"):
@@ -278,7 +291,7 @@ def rings_at(t, ts, origin, pitch):
 def one_line(region, w, spacing, pitch=0.08, angle=0.0,
              wall_loops=3, density=1.0, outward=False, blend=True,
              hop_after=1e9, inherited=None, offset_field=False,
-             anchor_levels=True):
+             anchor_levels=True, wall_ease=3.0):
     """The whole layer as ONE curve, walls exact, via the field.
 
     The rings are already a clean nested family -- one contour per level, one
@@ -491,7 +504,44 @@ def one_line(region, w, spacing, pitch=0.08, angle=0.0,
         # a spoke is not a spiral, and she said so: "it SHOULD just spiral".
         gap = float(np.min(np.linalg.norm(a - b, axis=1)))
         if blend and gap <= spacing * hop_after:
-            out.append(a * (1.0 - u) + b * u)     # spiral: drift over one turn
+            # KEEP THE DRIFT OFF THE EXACT WALLS. Ivy, off the best coin we
+            # have printed: *"the bore wall stands proud a little... and i
+            # noticed the proud half circle in the bore is a mirror reflection
+            # 180 of where the wavy walls are (which are also proud)."*
+            #
+            # She is describing one mechanism seen at both ends. The blend is
+            # LINEAR over a whole revolution, so on the transition that lands on
+            # the exact bore wall the curve closes on it gradually and spends
+            # roughly half a turn within half a bead of it. Measured on layer 5,
+            # distance from the bore wall to the pass beside it, by sector:
+            #
+            #     90-135 deg  2.152 mm      270-315 deg  0.930 mm
+            #    135-180 deg  2.021         315-360 deg  0.577
+            #    180-225 deg  1.658           0- 45 deg  0.402   <- lapped
+            #    225-270 deg  1.307
+            #
+            # The bore ring's own centreline is 0.297 mm off the wall, so at
+            # 0-45 deg two 0.6 mm beads sit 0.105 mm apart -- stacked. The same
+            # thing happens at the OUTER wall on the first transition, which
+            # already carried a note here ("the first blended revolution BEGINS
+            # on the wall it has just finished laying"). And the stroke's start
+            # and end angles are within 1 degree of each other, so the two
+            # lapped arcs land on opposite halves of the part. That is exactly
+            # the 180 degree mirror she felt with a finger.
+            #
+            # So ease the transitions that touch an exact wall instead of
+            # drifting linearly across them: leave the outer wall QUICKLY, and
+            # hold off the bore until LATE. Interior transitions stay linear --
+            # they land in fill, where a remainder is invisible, which is the
+            # thing she has said all day: the waves go in the infill, not the
+            # walls.
+            uu = u
+            if wall_ease and wall_ease > 1.0:
+                if k == 0:
+                    uu = u ** (1.0 / wall_ease)   # off the outer wall, fast
+                elif k == len(R) - 2:
+                    uu = u ** wall_ease           # onto the bore wall, late
+            out.append(a * (1.0 - uu) + b * uu)   # spiral: drift over one turn
             closed_last = False
             continue
         # RINGS, NOT A SPIRAL, WHERE THE PASSES ARE FAR APART.
