@@ -82,8 +82,15 @@ FILLET_REACH = 0.8
 RESOLUTION = 0.05
 
 #: A retrace shorter than this is laid again rather than skipped: keeping the
-#: bead alive is worth more than the crumb of doubled plastic. Two bead widths.
-RETRACE_MIN = 1.2
+#: bead alive is worth more than the crumb of doubled plastic.
+#:
+#: Raised from 1.2 mm once the rest of the stops were gone and these were what
+#: was left. ALL the retrace in the coin is about 37 mm against 28,900 mm of
+#: bead -- so re-laying every millimetre of it costs 0.13% more plastic and
+#: removes every remaining pause in the flow. Ivy has been unambiguous about
+#: which side of that trade she wants: "i don't just want to avoid lifts, i
+#: want to avoid stops in extrusion."
+RETRACE_MIN = 12.0
 
 
 def _simplify(pts, tol=RESOLUTION):
@@ -735,6 +742,17 @@ def emit(mesh, machine, filler=None, preamble=(), width=None, density=0.15,
                                                          axis=1).sum())
                                 st["around_mm"] = st.get("around_mm", 0.0) + d
                                 st["around_moves"] = st.get("around_moves", 0) + 1
+                                if d <= RETRACE_MIN:
+                                    # short walk round a hole: lay it rather
+                                    # than drag dry, same trade as a retrace
+                                    seg = np.linalg.norm(np.diff(path, axis=0),
+                                                         axis=1)
+                                    for (x, y), dd in zip(path[1:], seg):
+                                        e = dd * epm
+                                        st["filament_mm"] += e
+                                        g.append(f"G1 X{x:.3f} Y{y:.3f} "
+                                                 f"E{e:.5f}")
+                                    return target
                                 g.append("; FEATURE: Custom")
                                 for x, y in path[1:]:
                                     g.append(f"G1 X{x:.3f} Y{y:.3f} F{f_travel}")

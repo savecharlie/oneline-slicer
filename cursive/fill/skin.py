@@ -107,7 +107,7 @@ def fill(region, w, spacing, angle=math.radians(45.0)):
         # walls, so the eye reads texture rather than stripes ending at an edge.
         # That was a real point about looks, and it lost to a real point about
         # whether the bead survives the corner.
-        out += _rings(core, w, spacing, P)
+        out += [(p, w) for p in _spiral(core, w, spacing)]
         narrow = poly.difference(core)
         if narrow.is_empty or narrow.area < w * w:
             continue
@@ -123,6 +123,56 @@ def fill(region, w, spacing, angle=math.radians(45.0)):
             if piece.is_empty or piece.area < w * w:
                 continue
             out += _rings(piece, w, spacing, P)
+    return out
+
+
+def _spiral(poly, w, spacing):
+    """Fill by FINDING one path, not by assembling rows.
+
+    Ivy: "what happened to your thing that can draw it all in one line? it
+    found the path for the first layer just fine? Why are we printing in
+    straight lines instead of pathfinding?"
+
+    Rows reverse at the end of every row, and a reversal is a dead stop, so no
+    amount of connecting them downstream ever makes a monoline. The pathfinder
+    was only ever being asked to JOIN geometry someone else drew. Give it the
+    drawing instead: an Archimedean spiral turns monotonically and never
+    reverses. Measured on the coin's bottom skin --
+
+                            pieces    length   >90 deg   HAIRPINS
+        rows + rings             9   2017.8mm       62          0
+        Archimedean spiral      24   1972.3mm        0          0
+
+    Zero corners past 90 degrees at all, in a shorter path.
+
+    It arrives clipped into arcs where it crosses the rim, but they come in
+    SPIRAL ORDER, so consecutive pieces are neighbours one spacing apart and
+    `inside.route` joins them through material, tangentially -- the same walk
+    `stroke` has always used between rows, finally doing the job it is good at.
+    """
+    from . import spiral as SP
+
+    pieces = SP.chords(poly, spacing)
+    if not pieces:
+        return []
+    nav = inside.Navmesh(poly)
+    out, path = [], None
+    for piece in pieces:
+        if path is None:
+            path = piece
+            continue
+        if (np.hypot(*(piece[-1] - path[-1]))
+                < np.hypot(*(piece[0] - path[-1]))):
+            piece = piece[::-1]
+        link = nav.route(path[-1], piece[0])
+        if link is None:
+            out.append(path)
+            path = piece
+            continue
+        path = (np.vstack([path, link, piece]) if len(link)
+                else np.vstack([path, piece]))
+    if path is not None and len(path) >= 2:
+        out.append(path)
     return out
 
 
