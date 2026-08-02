@@ -182,7 +182,7 @@ def build(region, pitch=0.08, offset_depth=0.0):
     return t, inside, origin, pitch, d_out, d_in
 
 
-def levels_for_spacing(d_out, d_in, inside, spacing):
+def levels_for_spacing(d_out, d_in, inside, spacing, anchor=None):
     """How many rings fit between the walls, and at which t.
 
     The physical gap between two level sets is not uniform in t -- t is a ratio,
@@ -202,6 +202,35 @@ def levels_for_spacing(d_out, d_in, inside, spacing):
     n = max(1, int(round(float(np.mean(width)) / spacing)))
     # sample t at ring centres: half a bead in from each wall, evenly between
     ts = (np.arange(n) + 0.5) / n
+
+    # ANCHOR THE LADDER TO THE WALL THAT IS ACTUALLY LAID.
+    #
+    # Ivy: *"we should track where they are so we can reroute the next pass."*
+    #
+    # The ladder above starts half a spacing from the BOUNDARY, but the boundary
+    # is not what the nozzle put down -- there is an exact offset wall sitting at
+    # depth w/2, and the monotone filter in `one_line` then throws away every
+    # field ring that fails to clear it by 0.70*spacing. So the first surviving
+    # ring lands wherever it happens to land, anywhere inside a window one level
+    # step wide, and that uncontrolled leftover is the junction remainder that
+    # `advance_widths` fattens a bead to swallow. Measured on layer 1: 16.2% of
+    # the 17.3-18.6 mm band over 0.65 mm against a 0.600 nominal, while the bulk
+    # of the fill sat flat.
+    #
+    # Anchoring instead of filtering: put ring 0 at `anchor` -- one bead-spacing
+    # past the wall's real depth -- and step by exactly `spacing` from there.
+    # Then no ring needs rejecting and there is no remainder to absorb. The
+    # depths are converted to t against the TYPICAL width, the same quantity n
+    # comes from, so the two stay consistent.
+    if anchor is not None and anchor > 0:
+        Wtyp = float(np.mean(width))
+        if Wtyp > 2 * anchor + spacing:
+            # keep the same clearance at the far wall as at the near one
+            n = max(1, int(math.floor((Wtyp - 2 * anchor) / spacing)) + 1)
+            ts = (anchor + np.arange(n) * spacing) / Wtyp
+            ts = ts[(ts > 0.0) & (ts < 1.0)]
+            if len(ts):
+                return len(ts), ts
     return n, ts
 
 
@@ -224,7 +253,8 @@ def rings_at(t, ts, origin, pitch):
 
 def one_line(region, w, spacing, pitch=0.08, angle=0.0,
              wall_loops=3, density=1.0, outward=False, blend=True,
-             hop_after=1e9, inherited=None, offset_field=False):
+             hop_after=1e9, inherited=None, offset_field=False,
+             anchor_levels=True):
     """The whole layer as ONE curve, walls exact, via the field.
 
     The rings are already a clean nested family -- one contour per level, one
@@ -251,7 +281,9 @@ def one_line(region, w, spacing, pitch=0.08, angle=0.0,
     t, inside, origin, pit, d_out, d_in = build(
         region, pitch=pitch,
         offset_depth=(spacing * (max(wall_loops, 1) + 2)) if offset_field else 0.0)
-    n, ts = levels_for_spacing(d_out, d_in, inside, spacing)
+    # one bead-spacing past the exact wall that is actually laid at w/2
+    n, ts = levels_for_spacing(d_out, d_in, inside, spacing,
+                               anchor=(w * 0.5 + spacing) if anchor_levels else None)
     if density < 1.0:
         n, ts = sparse_levels(d_out, d_in, inside, spacing, wall_loops, density)
     rs = rings_at(t, ts, origin, pit)

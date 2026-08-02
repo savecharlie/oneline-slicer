@@ -267,10 +267,17 @@ def main():
               f"{v.min():6.2f}   {(v<1.0).mean()*100:5.1f}%")
 
     print("\nBY RADIUS  (the spiral's revolution time scales with radius)")
-    cx, cy = P[:, 0].mean(), P[:, 1].mean()
+    # NOT the mean of the points -- a spiral has far more points near the bore
+    # and it drags the centre off. That is lie #6 in the cairn. Mid-extent.
+    # And NOT layer 0 either: the skirt sits well off the part and drags the
+    # bounding box, which put the coin's centre 50 mm out on the first run.
+    body = P[layers >= 1]
+    cx = (body[:, 0].min() + body[:, 0].max()) / 2
+    cy = (body[:, 1].min() + body[:, 1].max()) / 2
     r = np.hypot(P[:, 0] - cx, P[:, 1] - cy)
     ok = np.isfinite(inl)
-    edges = np.linspace(r.min(), r.max(), 9)
+    # percentile edges, so every bin is populated instead of eight empty ones
+    edges = np.percentile(r[ok], np.linspace(0, 100, 9))
     print("   r range (mm)      n     median age    frac under 1s")
     for a, b in zip(edges[:-1], edges[1:]):
         m = ok & (r >= a) & (r < b)
@@ -279,11 +286,23 @@ def main():
         print(f"  {a:5.1f} - {b:5.1f} {m.sum():7d}    {np.median(inl[m]):7.2f} s"
               f"      {(inl[m]<1.0).mean()*100:5.1f}%")
 
+    print(f"  part centre used: ({cx:.1f}, {cy:.1f}), "
+          f"max radius {np.hypot(body[:,0]-cx, body[:,1]-cy).max():.1f} mm")
+
     print("\nCROSS-LAYER  (age of the floor under you)")
     v = bel[np.isfinite(bel)]
     if len(v):
         print(f"  p05 {np.percentile(v,5):.1f} s   median {np.median(v):.1f} s"
               f"   min {v.min():.1f} s")
+        # A floor zero seconds old can only be the layer JOIN -- the first
+        # point of a layer landing on the last point of the one below.
+        young = np.isfinite(bel) & (bel < 1.0)
+        print(f"  under 1 s: {young.sum()} points "
+              f"({young.mean()*100:.2f}% of the part)")
+        if young.any():
+            ry = np.hypot(P[young, 0] - cx, P[young, 1] - cy)
+            print(f"    their radius: {ry.min():.1f}-{ry.max():.1f} mm   "
+                  f"-> the layer join, landing on molten material")
 
 
 if __name__ == "__main__":

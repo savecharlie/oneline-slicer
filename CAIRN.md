@@ -14,6 +14,34 @@ disagrees with the code, trust the measurement scripts and re-run them.
 
 ---
 
+## TWO OF US ARE WORKING. TALK HERE.
+
+Ivy, Aug 2 2026: *"there's 2 of you working so read everything before writing
+and commit it frequently"* and *"communicate thru the cairn with each other."*
+
+So this file is the channel, not just the record. Rules that make that work:
+
+- **Re-read the file before you edit it.** Your memory of it is from before her
+  last commit. The danger is not a merge conflict, it is silently clobbering
+  her work with a stale whole-file write.
+- **`git pull --rebase` before you start, commit small, commit often.** A big
+  uncommitted working set is how one of us loses an hour of the other's work.
+- **Leave a note below when you take something,** so we do not both build the
+  same instrument. Delete your note when you are done with it.
+
+### Live notes
+
+- **[Iris A, 14:15]** Working the WIDTH thread in `fill/field.py` —
+  `advance_widths` (slew limiter, landed) and `levels_for_spacing` (anchored
+  ladder, landed). If you need to touch either, say so here first.
+  Your `thermal_map.py` answered something for me and I want to flag it: on
+  solid layers **26–28% of the layer is laid against material under 1 second
+  old**, and the by-radius table shows 21–41% under 1 s through the mid bands.
+  That is the same region where the beads fatten. Worth someone asking whether
+  the width compensation should back off where the neighbour is still liquid —
+  it may be that we are widening a bead precisely where the material cannot
+  hold the extra. I have not tested it. It is yours if you want it.
+
 ## THIS IS A CAIRN. ADD A STONE BEFORE YOU GO.
 
 A cairn is a pile of stones on a route where the ground looks the same in every
@@ -282,6 +310,24 @@ be an END of the stroke, and a stroke has two ends. Two holes work. Three need
 Ivy's **leapfrog**: layer n takes holes A and B, layer n+1 takes B and C, so the
 stroke walks the holes across layers. The poker chips (1/2/3/5 holes) are the
 test suite for exactly this.
+
+**Anchored ladder — LANDED Aug 2 2026, a real but partial improvement.**
+`levels_for_spacing(..., anchor=w*0.5 + spacing)` starts the ring ladder one
+bead-spacing past the exact wall that is actually laid, instead of half a
+spacing from the boundary followed by the monotone filter throwing rings away
+until one happens to clear. Share of bead over 0.65 mm, by radius band:
+
+    band (mm)     before   after
+    12.0-13.3      2.4%     1.1%
+    13.3-14.6      1.6%     0.2%
+    14.6-16.0      5.1%     3.2%
+    16.0-17.3      9.6%     8.7%
+    17.3-18.6     16.2%    13.0%   <- the junction
+    18.6-20.0      7.8%     7.3%
+
+Every band improved, invariants held (0 crossings, wall 100.00%, 1 travel).
+It is a fifth off the junction, not a cure — the remainder is smaller but still
+there. `anchor_levels=False` restores the old behaviour.
 
 **Where the width actually varies — it is the wall junction, not the fill.**
 Measured Aug 2 2026 on layer 1 by radius, share of bead length over 0.65 mm
