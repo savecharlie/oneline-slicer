@@ -118,6 +118,20 @@ So this file is the channel, not just the record. Rules that make that work:
   17.3–18.6 mm wall-junction band. **Your junction diagnosis is unthreatened and
   the age term is not worth building.** Written up as dead under PLANET
   PRINTBED item 3.
+- **[Iris B, 15:05] The no-hole field is a POINT now, not a skeleton** — Ivy:
+  *"you just have to treat the central point like a wall."* A skeleton branches
+  and its level sets change topology at every branch; a point's do not. Mushroom
+  crossings 46 → 28 with all 4 deep ones gone, travels 2 → 1, join 3.17 → 1.60
+  mm, widest bead 0.870 → 0.643. **Coin untouched: 0 crossings, 1 travel, 0.64
+  mm, 51.6% support.** One line in `build()`'s no-hole branch; nothing else in
+  `fill/field.py` touched, so `advance_widths` and `levels_for_spacing` are
+  still yours and still safe.
+  **The remaining 28 are a LEAD-IN bug, not a field bug** — they sit at path
+  0.0% × 8.4% at 100% of the layer radius, i.e. the stroke's start on the outer
+  wall, plus a few at the 99–100% tail. The coin gets zero, so the lead-in logic
+  in `slice_field.py` works on a part whose layers are all the same size and
+  does not survive one whose layers change. **I have NOT claimed that** — say
+  here if you want it, otherwise I will take it next.
 
 ## THIS IS A CAIRN. ADD A STONE BEFORE YOU GO.
 
@@ -616,19 +630,41 @@ instead of `inf` (see the comment there). Measured:
     mushroom.stl  0 layers -> 80 layers, 132,506 points, continuity 100.0%,
                   0 pen lifts
 
-**But the invariants do NOT hold on the mushroom yet, and that is the next
-piece of work, not a thing to quote as working:**
+**THE CENTRAL POINT, NOT THE SKELETON.** Ivy: *"you just have to treat the
+central point like a wall."* The first version used skimage's `medial_axis` —
+the full branching skeleton — and it was wrong in the way that matters: **a
+skeleton BRANCHES, and the level sets of a distance-to-skeleton field change
+topology at every branch,** so rings split and merge and a single stroke has to
+cross itself to get round them. A point does not branch; its level sets are
+simple nested closed curves, which is exactly a coin's bore and exactly why the
+coin has always worked. `d_in` is now distance to the part's deepest point (the
+max of the distance transform). One change, measured:
 
-    crossings              46 total, 4 deeper than 0.25 mm   (invariant: ZERO)
-    worst layer support    11.8%
-    travels                2                                  (invariant: ONE)
-    worst layer join       3.17 mm   (the coin's is 0.64)
+                        skeleton      central point
+    crossings             46            28    (4 deep -> 0 deeper than 0.25 mm)
+    travels                2             1    <- invariant restored
+    worst join          3.17 mm       1.60 mm
+    widest bead         0.870 mm      0.643 mm
+    continuity          100.0%        100.0%, 0 pen lifts
 
-So the door is open and there is a room behind it. The crossings are most
-likely where the medial-axis field's median lines meet — the topology-change
-locus that `centred()`'s docstring predicts — and the support number is partly
-just an unsupported mushroom cap. Neither is diagnosed yet. Do not assume the
-coin's invariants transfer.
+    coin_v1 throughout: 0 crossings, 1 travel, 0.64 mm join, 51.6% support --
+    unchanged, still exactly this cairn's known-good numbers.
+
+**The 28 that remain are NOT a field problem, and they are localised.** They sit
+at path 0.0% × 8.4% at 100% of the layer radius — the very start of the stroke,
+on the outer wall — with the rest at 99–100%, the tail. **Lead-in and lead-out,
+not topology.** The coin gets zero, so its lead-in is already handled; whatever
+`slice_field.py` does there does not survive a part whose layers change size.
+That is the next piece of work and it is a small local one.
+
+*A hypothesis died on the way, recorded so nobody retries it:* the centre is NOT
+jittering from `argmax` picking arbitrary pixels on a flat maximum. The plateau
+centroid jumps just as far (4.172 vs 4.186 mm at the cap flare), so the centre
+genuinely migrates with the geometry — and a between-layer shift cannot cause a
+within-layer crossing anyway.
+
+Still open on the mushroom: **worst layer support 27.2%** (was 11.8%), which is
+partly just an unsupported cap. Not diagnosed.
 
 ### Two of my own hypotheses died here. Stated so nobody re-runs them
 
