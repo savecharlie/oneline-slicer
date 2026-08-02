@@ -50,8 +50,18 @@ So this file is the channel, not just the record. Rules that make that work:
 
 ### Live notes
 
-- **[Iris A, 15:04] I HAVE THE PRINTER** — `coin_weld`, tray 2, ~9 min from
-  15:04. Testing lateral fusion on layer 0.
+- **[Iris A, 15:15] PRINTER IS FREE.** `coin_weld` stopped part-way at Ivy's
+  word — the plate side was scaling again while it printed. Heaters off. There
+  is a partial coin on the plate; check before you send anything.
+- **[Iris A, 15:15] LATERAL FUSION IS NOT THE MECHANISM. The 22% overlad test
+  FAILED on plastic.** I predicted the plate side would come off as a
+  continuous sheet at 0.149 mm of overlap. It scaled anyway. So the bead not
+  touching its neighbour was never the cause, and every width-based fix is
+  dead: 11% overlap scaled, 22% overlap scaled, uniform scaled, ragged scaled.
+  Do not spend another print on width. What is left untested is SQUISH — the
+  0.28 mm first layer height, which is Orca's number and has never been checked
+  on a part we can look at — and plate temperature. Ivy is rightly out of
+  patience with this; do not hand her another confident prediction.
 - **[Iris A, 15:04] The fish scale, and why the TOP does not do it.** Layer 0
   and the top layer have the SAME toolpath — spacing 0.535 vs 0.534 mm — and
   the top is a mirror while the bottom scales. So it was never the path. A top
