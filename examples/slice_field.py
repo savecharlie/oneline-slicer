@@ -220,17 +220,38 @@ def surface_run(curve, walls, w):
     """
     from shapely.geometry import Point
 
-    d = np.array([walls.distance(Point(*p)) for p in curve])
+    pts = [Point(*p) for p in curve]
+    d = np.array([walls.distance(q) for q in pts])
     near = d < w * 0.25
+    step = np.r_[0.0, np.linalg.norm(np.diff(curve, axis=0), axis=1)]
+
+    def ring_at(q):
+        """Arc length of the wall contour this end of the stroke is walking."""
+        g = min(walls.geoms, key=lambda r: r.distance(q))
+        return g.length * 1.02          # a little slack for simplification
+
     keep = np.zeros(len(curve), bool)
-    i = 0
-    while i < len(near) and near[i]:
-        keep[i] = True
-        i += 1
-    j = len(near) - 1
-    while j >= 0 and near[j]:
-        keep[j] = True
-        j -= 1
+    if len(curve) > 2:
+        # ONE REVOLUTION, IN ARC LENGTH -- not "however long it stays close".
+        # A distance threshold cannot bound a run, because the drift per
+        # revolution is also a distance: the FRACTION of a turn spent inside
+        # `w*0.25` grows as the contour gets shorter, so a small hole protects
+        # proportionally more of its own lap. Measured before this cap: 162 mm
+        # protected against a 127.2 mm outer contour (1.3 turns) but 62 mm
+        # against a 33.3 mm bore (1.9 turns), and on a small enough hole the
+        # run would swallow the lap entirely and this whole function would do
+        # nothing. The ring is walked exactly once, so its own length is the
+        # bound, and it needs no tuning.
+        lim, run, i = ring_at(pts[0]), 0.0, 0
+        while i < len(near) and near[i] and run <= lim:
+            keep[i] = True
+            run += step[i]
+            i += 1
+        lim, run, j = ring_at(pts[-1]), 0.0, len(near) - 1
+        while j >= 0 and near[j] and run <= lim:
+            keep[j] = True
+            run += step[j]
+            j -= 1
     return keep
 
 
@@ -460,6 +481,15 @@ def main():
                     help="flow multiplier on layer 1")
     # Uniform wall diameters are ON. The escape hatch exists to reproduce the
     # old void behind the outer wall, not because anyone should want it.
+    ap.add_argument("--alt-outward", dest="alt_outward", action="store_true",
+                    help="alternate layers spiral bore-outward instead of "
+                         "walking the same curve backwards — no direction "
+                         "reversal at the layer join")
+    ap.add_argument("--mirror", action="store_true",
+                    help="reflect the part in X — reverses which way the "
+                         "nozzle circles it, with the geometry unchanged")
+    ap.add_argument("--rotate", type=float, default=0.0,
+                    help="turn the part by DEG about Z before slicing")
     ap.add_argument("--no-taper-lap", dest="taper_lap", action="store_false",
                     help="pin every wall-tagged bead to full width, laps too")
     ap.add_argument("--no-uniform-walls", dest="uniform_walls",
@@ -472,6 +502,36 @@ def main():
     a = ap.parse_args()
 
     m = trimesh.load(a.stl)
+    # TURN THE PART UNDER THE NOZZLE, TO SEE WHETHER THE DEFECT TURNS WITH IT.
+    #
+    # Ivy, off the third coin: *"is what I'm seeing coming from direction
+    # changes? Flip the code and coin 180 degrees. Mirror it so i can see the
+    # problem areas better."*
+    #
+    # This is the control the project has never run. Every mark on the part so
+    # far has been argued about as if it belonged to the GEOMETRY -- this face
+    # of the octagon, that side of the bore. Nobody checked. Rotating the model
+    # separates the two possible owners cleanly, because the part turns and the
+    # machine does not:
+    #
+    #   the mark turns with the part  ->  it is ours: the field, the levels,
+    #                                     the seam angle, the toolpath
+    #   the mark stays on the plate   ->  it is the machine: an axis, a belt,
+    #                                     the fan, the direction of travel
+    #
+    # `--mirror` is the sharper one for her actual hypothesis. Reflection
+    # reverses HANDEDNESS, so the nozzle circles the part the other way round
+    # while the geometry is otherwise identical -- if the marks are made by
+    # which way the bead is being dragged, they swap sides and nothing else
+    # changes. Rotation cannot tell you that; only a mirror can.
+    if a.mirror:
+        m.apply_transform(np.diag([-1.0, 1.0, 1.0, 1.0]))
+        m.invert()                       # keep the winding outward-facing
+    if a.rotate:
+        t = math.radians(a.rotate)
+        m.apply_transform(np.array([[math.cos(t), -math.sin(t), 0, 0],
+                                    [math.sin(t), math.cos(t), 0, 0],
+                                    [0, 0, 1, 0], [0, 0, 0, 1]]))
     M = machine.learn(a.ref)
     centre_on_bed(m)
     s = M.s
@@ -600,9 +660,34 @@ def main():
         # mirror-image spiral, which sits in the gaps of the layer below at
         # sparse density. Reversing the POINT order is the same curve walked
         # backwards, so it stacks exactly -- "follow the spiral all the way up".
+        #
+        # *** AND IT PUTS A 140 DEGREE REVERSAL ON THE EXPOSED WALL, EVERY
+        # OTHER LAYER, AT THE SAME POINT. ***
+        #
+        # Ivy, off the fourth coin: *"is what I'm seeing coming from direction
+        # changes? we should never reverse direction on an exposed wall."*
+        #
+        # Measured on the emitted file, the angle between the last tangent of
+        # one layer and the first tangent of the next, XY gap 0.000 mm at every
+        # one of them:
+        #
+        #     L1->2  137.6    L3->4  138.6    L5->6  142.4    L7->8  144.3
+        #     L9->10 145.9    L11->12 147.9   L13->14 150.1   L15->16 151.8
+        #     (the layers between: 53-60 degrees, which is not small either)
+        #
+        # The nozzle decelerates to a near stop, turns back on itself, and
+        # accelerates away with pressure still in the melt -- on the wall you
+        # look at, stacked in one place up the whole part. `--alt-outward`
+        # walks alternate layers from the bore outward instead, which reverses
+        # the LEVEL order and leaves the winding alone, so the nozzle keeps
+        # circling the same way and merely drifts the other direction. The
+        # objection above (sparse layers landing in the gaps) is real but was
+        # never measured; `outward` has been in `one_line` the whole time.
         raw, ls = F.one_line(reg, w, sp0 if li == 0 else sp,
                              wall_loops=a.walls, density=dens,
-                             angle=ang, outward=False, inherited=prev_ts,
+                             angle=ang,
+                             outward=(a.alt_outward and flip),
+                             inherited=prev_ts,
                              uniform_walls=a.uniform_walls,
                              offset_field=a.offset_field)
         if raw is None:
@@ -615,7 +700,7 @@ def main():
         # fidelity: 4950 points a layer against 4483 for the same 100.00% wall.
         c = F.trim(simplify_off_walls(raw, walls_ls, 0.15, TOL),
                    protect=walls_ls, keep=w * 1.2)
-        if flip:
+        if flip and not a.alt_outward:
             c = c[::-1]
         if len(c) < 2:
             continue
