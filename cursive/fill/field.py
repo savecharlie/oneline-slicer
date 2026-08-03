@@ -320,7 +320,7 @@ def one_line(region, w, spacing, pitch=0.08, angle=0.0,
         offset_depth=(spacing * (max(wall_loops, 1) + 2)) if offset_field else 0.0)
     # one bead-spacing past the exact wall that is actually laid at w/2
     n, ts = levels_for_spacing(d_out, d_in, inside, spacing,
-                               anchor=(w * 0.5 + spacing) if anchor_levels else None)
+                               anchor=(w * 0.5 + 1.5 * spacing) if anchor_levels else None)
     if density < 1.0:
         n, ts = sparse_levels(d_out, d_in, inside, spacing, wall_loops, density)
     rs = rings_at(t, ts, origin, pit)
