@@ -387,6 +387,18 @@ def main():
     s = M.s
     layer, w = s["layer_height"], s["outer_width"]
     sp = bead_spacing(w, layer)
+    # FIRST-LAYER SPACING MATCHES ORCA'S, WHICH IS THE WIDTH.
+    #
+    # The one parameter never matched to a first layer that prints clean.
+    # Measured off the reference: Orca lays layer 0 at 0.601 mm spacing under a
+    # 0.600 mm bead -- spacing == width, beads just touching. We lay it at
+    # 0.535, because bead_spacing() applies the rounded-rectangle interlock,
+    # spacing = w - h(1 - pi/4). That model says neighbours nest into each
+    # other's rounded sides, which is true when a bead can also spread DOWNWARD
+    # into the layer below. On glass it cannot: the plate is flat and rigid, the
+    # sides have nowhere to nest, and 12% tighter packing at the same flow is
+    # simply 12% more plastic per unit area than the space can hold.
+    sp0 = w if True else sp
     zoff = s["z_offset"]
     f_out, f_first = int(s["outer_speed"] * 60), int(s["first_speed"] * 60)
     f_travel = int(s["travel_speed"] * 60)
@@ -498,7 +510,8 @@ def main():
         # mirror-image spiral, which sits in the gaps of the layer below at
         # sparse density. Reversing the POINT order is the same curve walked
         # backwards, so it stacks exactly -- "follow the spiral all the way up".
-        raw, ls = F.one_line(reg, w, sp, wall_loops=a.walls, density=dens,
+        raw, ls = F.one_line(reg, w, sp0 if li == 0 else sp,
+                             wall_loops=a.walls, density=dens,
                              angle=ang, outward=False, inherited=prev_ts)
         if raw is None:
             continue

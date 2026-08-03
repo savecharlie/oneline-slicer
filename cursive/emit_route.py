@@ -152,7 +152,7 @@ def _simplify(pts, tol=RESOLUTION):
 #: Arc-fitting tolerance, mm. Every original point lands within this of the
 #: fitted arc, so at 0.005 the wall is exact to five microns -- an order finer
 #: than the 0.05 mm Douglas-Peucker it replaces, AND 93% cheaper in commands.
-ARC_TOL = 0.02
+ARC_TOL = 0.012
 #: fewest points worth turning into an arc
 ARC_MIN_PTS = 6
 #: an arc bigger than the plate is a straight line in disguise
