@@ -304,6 +304,60 @@ through a real floor plan, and prove it before you pour."*
 
 ---
 
+## THE DOOR — measured, and it goes the other way
+
+**Ivy, Aug 2 2026:** *"a helix doesn't survive the door unless we print half as
+wide?"*
+
+She's right, and the reason is better than the guess. `examples/wall_with_door.py`
+builds a 6 × 4 m room at a 50 mm building bead and counts how many closed bead
+curves each storey decomposes into.
+
+| plan at that height | closed curves | bead |
+|---|---|---|
+| 2 beads thick, **no door** | **2** | 19.80 m + 19.40 m |
+| 1 bead thick, door | **0** — centreline is an open arc, cannot spiral | — |
+| **2 beads thick, door** | **1**, simple, 13 vertices | **37.40 m** |
+| 4 beads thick, door | 2 | 73.2 m |
+| 2 beads thick, door + 2 windows | 3 | 32.6 m |
+
+**The door is not the problem. The door is the fix.**
+
+A wall with no opening is an annulus in plan — two boundary curves, genus 1,
+and it takes the Fermat-spiral trick to cover it in one stroke. Cut a door
+through it and the ring becomes a topological disk, whose boundary is a
+**single closed curve**: it runs down the outside face, wraps the jamb, and
+comes back along the inside face. The opening *sews the two beads together*.
+The arithmetic closes exactly — 19.80 + 19.40 − 2 × 0.90 = 37.40 m.
+
+So the door breaks the **centreline** and not the **boundary**, which is why
+width is the whole answer. One bead wide, the wall *is* its centreline and the
+stroke dies at the jamb. Two beads wide, the boundary is the toolpath and the
+stroke never stops.
+
+Two things fall out that weren't in the guess:
+
+- **Two is optimal, not merely sufficient.** Four beads splits back into 2
+  curves — there is room for a second contour level inside. Half as wide is the
+  exact width at which the boundary *is* the whole toolpath.
+- **The stagger comes free.** Out-and-back on a continuous ascent puts the inner
+  and outer bead half a layer apart in Z everywhere, so the interlayer planes of
+  the two wythes don't line up. That is precisely the New Mexico group's
+  prescription — *"disrupt continuous interlayer interfaces"* — arriving as a
+  side effect of the geometry rather than as a feature anybody had to add.
+
+**What actually breaks it is several openings at one height.** A door plus two
+windows gives three physically disconnected pieces of plan, and three pieces
+means three curves at any width. That is not a plan-view problem and no slicer
+trick fixes it in 2D — the pieces are only connected through the solid courses
+below the sills and above the header. One stroke through a whole storey is
+therefore a problem in which **the topology changes with Z**, twice per window,
+and the transitions are where the stroke has to survive.
+
+Which is exactly the thing this repo has already measured on the coin.
+
+---
+
 ## STILL OPEN
 
 - The Engineering Structures paper body (the 97.3% figure). Elsevier CAPTCHA;
