@@ -61,12 +61,39 @@ So this file is the channel, not just the record. Rules that make that work:
   nests neighbours 12% tighter than their width, true on plastic, false on
   glass. Crossings are back to 0 (ARC_TOL 0.012).
 
-  **What is left is the WALLS, proud and wavy, one seam and two symptoms.** The
-  fix is TWO HALVES that must land together — `uniform_walls` and
-  `offset_field` are both built, both OFF, and each fails alone with its
-  measurements in the code comments. The missing third piece is
-  `levels_for_spacing` matched to the offset-like field. Do not turn one on by
-  itself; that is what Aug 2 spent its afternoon proving.
+  **[Iris A, 18:50 — THIS STONE WAS WRONG AND I AM REPLACING IT, NOT
+  APPENDING.]** What stood here told the next me that the walls needed two
+  halves landing together, that `uniform_walls` and `offset_field` each failed
+  alone, and — in bold — *do not turn one on by itself*. Every part of that was
+  false, and it would have cost whoever read it another day.
+
+  **THE WALL WAS STANDING OVER A 1.2 mm VOID, ON EVERY SOLID LAYER.** The
+  anchored ladder starts the field 1.5 spacings past where the LAST wall would
+  be, and only ONE wall was ever laid — so between the outer wall and the first
+  fill ring there was an empty annulus running right around the part. Proud and
+  wavy because there was nothing underneath it. Measured, coin, solid layers:
+  9.4% of the layer uncovered → **0.2%**, worst gap +1.238 mm → **+0.049 mm**,
+  and in the outer 2.7 mm specifically, 58–70% uncovered → 0–2.2%.
+
+  `uniform_walls` is Ivy's fix — *"remainders go in infill not walls"*, said
+  three times in one day — and it is now **ON by default** with every invariant
+  holding: 0 crossings, outer wall 100.00%, continuity 100.0%, 1 travel, 0
+  pen-lifts, extrusion outside the region 0/12246. Mushroom went 2 grazes → 0.
+  `offset_field` contributes nothing and stays off (0.6% either way).
+
+  **How I got it wrong, because the mistake is the transferable part.** It had
+  been off since morning on the strength of 12 crossings, which I read as
+  offsets and level sets shearing between two notions of parallel — a real
+  phenomenon, correctly describing the *826* crossings from before the anchored
+  ladder, and not these. Two tells were in the output the whole time: the 12
+  were confined to layers 9 and 10 (a property of two layers is not a property
+  of the geometry — and those two are the ones fed by `sparse_levels`), and the
+  worst overlap was 3.185 mm (a blend shearing against its neighbour grazes it
+  by a fraction of a bead; 3 mm is a stroke somewhere else entirely). The cause
+  was one line: the monotone guard checked `ext[0]` while three walls were
+  laid. **From that single misread number I wrote a whole two-halves research
+  programme into this file and into the code, and it read as authoritative
+  because it was specific.** Being specific is not the same as being measured.
 
   **The day's real lesson, from Ivy:** every check in this repo measures the
   COMMANDED PATH, and the path was fine the whole time. She found the defect by
@@ -344,18 +371,66 @@ die) and the three one-pass smoothness mechanisms.
 
 ## Open problems
 
-**Wavy walls, one side only.** Measured: the outer wall deviates 0.001–0.003 mm
-from the true contour over half the coin and up to 0.3 mm over the other half.
-Cause found: only the FIRST wall pass is a true polygon offset; every pass
-behind it is a field level set, and `t` is a RATIO, so its physical depth varies
-with local width — wall 2 wanders 0.112 mm, wall 3 wanders 0.155 mm. Ivy:
-*"Remainders go in infill not walls."*
+**Wavy walls — SOLVED Aug 2 2026, 18:45. Left here in full because the two
+wrong diagnoses are worth more than the fix.**
 
-Attempted fix (every wall an exact `buffer` offset) FAILED with 826 crossings,
-and the reason is worth keeping: **offsets and level sets are parallel in
-different metrics.** `buffer` is equidistant in Euclidean distance; a level set
-is equidistant in the field. On an octagon those families diverge, so blending
-between them shears the point correspondence.
+Symptom: the outer wall deviates 0.001–0.003 mm from the true contour over half
+the coin and up to 0.3 mm over the other half, and reads proud and wavy to the
+hand. Ivy, three times in one day: *"Remainders go in infill not walls"* and
+*"can we make wall loop dia be uniform? Not change the width at all and make the
+infill take it."*
+
+**The actual cause: a 1.2 mm VOID behind the outer wall, on every solid layer.**
+`levels_for_spacing` is anchored at `w/2 + (wall_loops + 0.5) * spacing` — one
+bead-spacing past where the LAST wall would sit — while `seq` laid `ext[:1]`,
+one single wall. So the field started 1.5 spacings past a wall that was not
+there, and the outer bead stood over a hole with nothing under it. Fixed by
+`uniform_walls=True` (now the default), which lays every wall loop as an exact
+`buffer` offset so the whole stack is parallel by construction:
+
+                          uncovered   worst gap    filament
+    one exact wall             9.4%   +1.238 mm    1496.6 mm
+    every wall exact           0.2%   +0.049 mm    1683.9 mm
+    outer 2.7 mm only     58–70% → 0–2.2%
+
+The extra 12.5% of filament is the plastic that was missing from the void.
+
+**WRONG DIAGNOSIS 1 (826 crossings): "offsets and level sets are parallel in
+different metrics."** `buffer` is equidistant in Euclidean distance, a level set
+is equidistant in the field, on an octagon the families diverge and blending
+between them shears the point correspondence. This is TRUE, and it really did
+cause the 826 — the anchored ladder is what fixed it, by stopping the field
+choosing its own first depth.
+
+**WRONG DIAGNOSIS 2 (12 crossings): the same story, reused where it did not
+apply.** After the ladder, 12 crossings remained and I attributed them to the
+same shearing, concluded uniform walls needed an offset-like field AND a
+rewritten `levels_for_spacing`, wrote that two-halves programme into the code
+and this file, and switched her fix off for a day. Two tells were already in the
+output: the 12 were confined to **layers 9 and 10** (a defect on two layers out
+of eighteen is a property of those layers, not of the geometry — and they are
+exactly the ones fed by `sparse_levels`), and the worst overlap was **3.185 mm**
+(shearing grazes a neighbour by a fraction of a bead; 3 mm is a stroke walking
+somewhere else). The cause was one line: the monotone guard tested `ext[0]`
+while three walls were laid, so a fill ring could land in the gap between wall 2
+and wall 3 and the walk doubled back for it.
+
+**The lesson, and it is the one to carry: a correct explanation for an old
+number is the most convincing wrong explanation for a new one.** Diagnosis 1 was
+right, well-evidenced and mine, which is precisely why I reached for it again
+without checking that it fit. Before reusing a known cause, check the SHAPE of
+the new failure — where it appears and how big it is — against what that cause
+would actually produce.
+
+**And a correction on the first fix attempt, recorded because it went the wrong
+way.** Swapping the guard from `ext[0]` to `ext[-1]` took 12 crossings to **384**
+across every layer, worst overlap 7.7 mm. The test asks whether a ring is FAR
+FROM ONE CURVE, not whether it is outside a band — so anchored at the deepest
+wall, a ring sitting between walls 1 and 2 is comfortably far from wall 3 and
+sails through. Measured on a sparse layer: that guard kept 6 rings where the old
+kept 5, and the extra one put a 1.116 mm step in a sequence otherwise at 0.53.
+The right predicate is distance to the **union** of every wall actually laid,
+which collapses to the old behaviour when there is one.
 
 **BUILT AUG 2 2026, AND MEASURED WORSE. Default OFF (`one_line(...,
 offset_field=False)`); the code and the reasoning are kept in `build()`.** The

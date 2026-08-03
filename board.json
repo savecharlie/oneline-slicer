@@ -1,25 +1,25 @@
 {
   "updated": "2026-08-02T18:05:00-07:00",
   "iris_slot": {
-    "id": "wall-two-halves",
-    "note": "handing off — read CAIRN.md top to bottom FIRST. The two halves of the wall fix must land together; both failed separately on Aug 2."
+    "id": "seam-two-rev",
+    "note": "the void behind the wall is closed and printing. Next is the lap — the stroke re-walks the wall it just laid at the start of every blend."
   },
   "changed": [
+    "THE WALL WAS STANDING OVER A 1.2 mm VOID, on every solid layer. Uncovered 9.4% → 0.2%; in the outer 2.7 mm, 58-70% → 0-2.2%.",
+    "Ivy's fix, said three times: remainders go in infill not walls. uniform_walls is ON by default and every invariant holds.",
+    "The cause was one line — the monotone guard checked one wall while three were laid. Not the two-halves research programme I wrote around it.",
     "THE BOTTOM IS FIXED. First-layer spacing 0.535 → 0.593, matching Orca. Ivy on the printed coin: the top and bottom surfaces are gorgeous.",
-    "The cause was over-packing: bead_spacing nests neighbours 12% tighter than their width, which is true on plastic and false on glass.",
-    "Ivy found the defect class by WATCHING the nozzle, not measuring — the deposition is not continuous even though the path is.",
-    "Crossings back to 0. The one on L13 was mine, from ARC_TOL 0.02; swept it, 0.012 keeps half the junction reduction.",
-    "Walls are the last thing. Proud AND wavy, one seam, two symptoms."
+    "A correct explanation for an old number is the most convincing wrong explanation for a new one. Check the SHAPE of a failure before reusing a cause."
   ],
   "cards": [
     {
-      "id": "wall-two-halves",
-      "verb": "Land BOTH halves of the wall fix at once",
-      "where": "cursive/fill/field.py — uniform_walls + offset_field + levels_for_spacing",
-      "band": "live",
-      "why": "Ivy, three times in one day: 'remainders go in infill not walls', and 'can we make wall loop dia be uniform? Not change the width at all and make the infill take it.' She is right. Only ONE wall is a true offset; every pass behind it is a field level set whose depth rides on local width — wall 2 wanders 0.112 mm, wall 3 wanders 0.155. That is the wavy. The lap where the stroke rides the wall it just laid is the proud. One seam, two symptoms.",
-      "careful": "BOTH halves are already built and BOTH are off, because each fails alone. uniform_walls=True gives 12 REAL crossings (826 before the anchored ladder; pushing the field further out does not change the number at all, so it is the blend shearing between two notions of parallel, not clearance). offset_field=True measured WORSE — junction band 16.2% → 22.5% — because levels_for_spacing was never changed to match. The missing third piece: near-wall levels at t = k*spacing/Wref blending into (k+0.5)/n deeper in. All three together or none.",
-      "done_when": "wall loops at uniform diameter and one width, 0 crossings, outer wall 100.00%"
+      "id": "wall-void",
+      "verb": "DONE — the void behind the outer wall is closed",
+      "where": "cursive/fill/field.py — uniform_walls, now the default",
+      "band": "done",
+      "why": "The wall was a single bead standing over a 1.2 mm hole, on every solid layer: the ladder anchors 1.5 spacings past where the LAST wall would be, and only ONE wall was ever laid. Uncovered 9.4% → 0.2%, worst gap +1.238 → +0.049 mm, outer 2.7 mm 58-70% → 0-2.2%. Every invariant holds: 0 crossings, wall 100.00%, continuity 100.0%, 1 travel. Mushroom 2 grazes → 0. Ivy's fix, and she said it three times before I listened.",
+      "careful": "It was off all day on the strength of 12 crossings I misdiagnosed. Two tells were already in the output: the 12 sat on layers 9 and 10 ONLY (the sparse_levels layers — a defect on 2 of 18 layers is not a property of the geometry), and worst overlap was 3.185 mm (shearing grazes by a fraction of a bead; 3 mm is a stroke somewhere else). The real cause was the monotone guard naming one wall while three were laid. Fixing it as ext[-1] made it 384 — the predicate must be distance to the UNION of the walls, not to one curve.",
+      "done_when": "printed and looked at"
     },
     {
       "id": "read-cairn",
@@ -34,8 +34,8 @@
       "id": "seam-two-rev",
       "verb": "Converge onto a wall over TWO revolutions",
       "where": "cursive/fill/field.py — the blend in one_line",
-      "band": "plastic",
-      "why": "The stroke leaves the exact wall by interpolating away over a full turn, so for the first part of that turn it extrudes ON the wall it just laid — and the same in reverse at the bore. That is the proud, at both ends. Measured: a fill centreline 0.005 mm from a wall centreline, 6.8% of the fill overlapping the wall by more than 0.05 mm.",
+      "band": "live",
+      "why": "The stroke leaves the exact wall by interpolating away over a full turn, so for the first part of that turn it extrudes ON the wall it just laid — and the same in reverse at the bore. That is the proud, at both ends. Measured: a fill centreline 0.005 mm from a wall centreline, 6.8% of the fill overlapping the wall by more than 0.05 mm. NOW THE LIVE ONE: with the void closed, the outermost radius band reads 0.273 mm mean pass spacing against a 0.600 bead, which is the lap and nothing else — half the samples find a neighbour at ~0. Uniform walls lay three exact rings, so there are three laps where there was one.",
       "careful": "Easing the blend is ALREADY TRIED. It works — lapped arc 180° down to 45° — and puts 6-9 crossings in, because easing redistributes drift rather than removing it and the fast half of the turn sweeps across passes already laid. Two revolutions at half a bead each keeps every part of every turn slow. Costs one extra ring, and the ladder has to know about it.",
       "done_when": "the lap is gone and crossings stay at 0"
     },

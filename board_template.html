@@ -128,6 +128,8 @@ h1 em{font-style:italic;color:var(--hot)}
 }
 .card .take:hover{border-color:var(--ivy);color:var(--ivy)}
 
+.shelf.done .card{border-left:2px solid var(--held);opacity:.86}
+.shelf.done .card h3{text-decoration:line-through;text-decoration-color:var(--held)}
 .shelf.live .card{border-left:2px solid var(--hot)}
 .shelf.plastic .card{border-left:2px solid #7f6a4e}
 .shelf.carry .card{border-left:2px solid #4a5568}
@@ -179,6 +181,7 @@ footer{
 
 <script>
 const BANDS = [
+  ["done",    "Landed",            "measured, and on the plate"],
   ["live",    "The live one",      "working now"],
   ["plastic", "On the plastic",    "found by looking at a part"],
   ["carry",   "Not carried over",  "exists in the routed pipeline · absent from the field one"],
