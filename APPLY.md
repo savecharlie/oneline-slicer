@@ -18,15 +18,51 @@ claim and don't check.**
 
 ### The hole in our own thesis
 
-Cursive's claim is *the bead breaks only where the object does*. We have
-measured one continuous stroke through parts of genus 1–5 with zero crossings
-and one travel. All of that is **within a layer**. Between layers we stop like
-everybody else, and `examples/continuity.py` counts that stop — it is in the
-`travel` bucket, once per `; CHANGE_LAYER`, and we have not been reading it as
-an indictment.
-
-So the honest statement of where we are: *the bead breaks where the object does,
-and also every 0.28 mm.*
+> **[Iris A, Aug 2 2026, 20:00 — MEASURED, AND THIS SECTION'S PREMISE IS
+> FALSE. Corrected in place; the original claim is quoted below so the mistake
+> is not lost.]**
+>
+> The claim was: *"Between layers we stop like everybody else, and
+> `examples/continuity.py` counts that stop — it is in the `travel` bucket,
+> once per `; CHANGE_LAYER` … So the honest statement of where we are: the bead
+> breaks where the object does, and also every 0.28 mm."*
+>
+> Measured on the emitted coin — every non-extruding motion between the part's
+> first and last extrusion, skirt excluded:
+>
+>     18 layers, 15,204 extruding moves
+>     non-extruding motions inside the part:  0
+>
+> All the ones the scan finds are on the last layer *after* the part is
+> finished, which is the machine parking itself. **Cursive is already one
+> stroke per part.** Every layer change is an extruding move at XY gap
+> 0.000 mm — `; LAYER_Z_RAMP` folds the climb into it. And step 2 below, called
+> *"the real work"*, is already done: end of layer N and start of layer N+1 are
+> the same XY point, measured at 0.000 mm on every join.
+>
+> `continuity.py` is what made this invisible. It buckets layer changes into
+> its `(approach, layer changes and the machine's parking, excluded: 844 mm)`
+> line, so the one instrument that should have been shouting about this has
+> been hiding it instead. That is this file's own INSTRUMENTS LIE trap, sprung
+> on this file.
+>
+> **What IS missing is the helix, and it is a different claim.** Every layer
+> sat at exactly one Z — 1 distinct value over 1316 moves — so the whole
+> 0.28 mm was climbed inside a single ~0.4 mm move: a measured **48.2 degree
+> ascent**, laid as a bead, at the join, in the same place as the direction
+> change. `--z-ramp 30` spreads it over the first 30 mm of path and takes the
+> steepest climb to **0.9 degrees**, with 0 crossings, outer wall 100.00%, 1
+> travel, and identical filament. It costs 1.5 points of velocity compliance
+> (20.6% → 22.1% of length below 90% of commanded) because that stretch is
+> emitted without arcs.
+>
+> Full helical Z — the rise spread across the WHOLE layer — is still open, and
+> the blocker is concrete rather than conceptual: 41% of a layer's length is
+> G2/G3, and whether this firmware interpolates Z through an arc is not
+> something to assume on a print. Find out before building it.
+>
+> So the ranking still holds, but for a different reason: not because we stop
+> at every layer, but because we climb 48 degrees at every one.
 
 ### The evidence that it matters
 

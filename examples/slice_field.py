@@ -481,6 +481,9 @@ def main():
                     help="flow multiplier on layer 1")
     # Uniform wall diameters are ON. The escape hatch exists to reproduce the
     # old void behind the outer wall, not because anyone should want it.
+    ap.add_argument("--z-ramp", dest="z_ramp", type=float, default=0.0,
+                    help="spread the layer's Z rise over this many mm of path "
+                         "(0 = climb it inside one move, a 35 degree ascent)")
     ap.add_argument("--no-volume-balance", dest="volume_balance",
                     action="store_false",
                     help="let solid layers run 2-4%% over, as they did before "
@@ -1167,9 +1170,61 @@ def main():
             # first extruding move of the layer carries the Z change with it
             e0 = float(np.hypot(*(c[0] - pos))) * _e_per_mm(float(ws[0]),
                                                             layer, M)
-            g.append(f"G1 X{c[0][0]:.3f} Y{c[0][1]:.3f} Z{z + zoff:.3f} "
-                     f"E{max(e0, 0.0):.5f} F{f_out}")
-            st["filament"] += max(e0, 0.0)
+            # CLIMB THE LAYER OVER A DISTANCE, NOT INSIDE ONE MOVE.
+            #
+            # Folding Z into the first extruding move removed the DWELL, which
+            # was the blob. It did not remove the ramp: measured on the emitted
+            # file, every layer sits at exactly ONE Z (1 distinct value over
+            # 1316 moves on layer 1), so the whole 0.28 mm is climbed inside a
+            # single ~0.4 mm move -- a **35 degree** ascent, laid as a bead,
+            # at the join, in the same place as the direction change.
+            #
+            # Wang et al., Linear Helical Printing (Engineering Structures
+            # 2025), do the opposite and measure it: *"extrusion and movement
+            # speeds are held constant while the nozzle ascends continuously,
+            # so the helix pitch matches the layer height."* Their four-point
+            # bending numbers are +24.9% and +40.4% -- though note their win is
+            # INTERLOCKING, not continuity, which we already have.
+            #
+            # Which we do have, and it is worth writing down because APPLY.md
+            # says otherwise: measured over the whole coin, non-extruding
+            # motions between the part's first and last extrusion = ZERO. Every
+            # layer change already extrudes. `continuity.py` hides this by
+            # bucketing layer changes into its "excluded" line, so our own
+            # instrument under-reports our own product.
+            #
+            # Full helical Z is the real prize and it is NOT done here, because
+            # 41% of a layer's length is G2/G3 and whether this firmware
+            # interpolates Z through an arc is not something to assume on a
+            # print. This spreads the rise over the first `--z-ramp` mm using
+            # G1 only: 0.28 mm over 30 mm is 0.53 degrees instead of 35, for
+            # about 5% of the layer emitted without arcs.
+            zprev = z - layer
+            run = float(a.z_ramp)
+            seg = np.linalg.norm(np.diff(c, axis=0), axis=1)
+            if run > 0 and len(seg) and seg.sum() > run:
+                cum = np.r_[0.0, np.cumsum(seg)]
+                n_r = int(np.searchsorted(cum, run))
+                g.append(f"G1 X{c[0][0]:.3f} Y{c[0][1]:.3f} "
+                         f"Z{zprev + zoff:.3f} E{max(e0, 0.0):.5f} F{f_out}")
+                st["filament"] += max(e0, 0.0)
+                for i in range(1, n_r + 1):
+                    frac = min(1.0, cum[i] / run)
+                    ei = float(seg[i - 1]) * _e_per_mm(float(ws[i - 1]),
+                                                       layer, M)
+                    g.append(f"G1 X{c[i][0]:.3f} Y{c[i][1]:.3f} "
+                             f"Z{zprev + layer * frac + zoff:.3f} "
+                             f"E{max(ei, 0.0):.5f} F{f_out}")
+                    st["filament"] += max(ei, 0.0)
+                st["z_ramped"] = st.get("z_ramped", 0) + 1
+                c = c[n_r:]
+                ws = ws[n_r:]
+                roles = roles[n_r:]
+                pos = None if len(c) < 2 else c[0]
+            else:
+                g.append(f"G1 X{c[0][0]:.3f} Y{c[0][1]:.3f} Z{z + zoff:.3f} "
+                         f"E{max(e0, 0.0):.5f} F{f_out}")
+                st["filament"] += max(e0, 0.0)
 
         if lead is not None and len(lead) > 1:
             lead = _simplify(np.asarray(lead, float), TOL)
