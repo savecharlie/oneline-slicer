@@ -1,119 +1,320 @@
-# Cursive at building scale — a brief for whoever researches this next
+# Cursive at building scale — researched
 
-**Ivy, Aug 2 2026:** *"cursive would help the 3d printed house people
-immensely. Also could you 3d print with a plastic liner and sand?"* And the
-question that sharpens it: *"how would you make the walls smooth? Assuming you
-don't get a second pass with stucco or whatever."*
+**Ivy, Aug 2 2026:** *"cursive would help the 3d printed house people immensely.
+Also could you 3d print with a plastic liner and sand?"* And: *"how would you
+make the walls smooth? Assuming you don't get a second pass with stucco or
+whatever."* Then: *"i'll have another you read it and research."*
 
-This is a brief, not an answer. It is written to be READ AND CHECKED — nothing
-below has been verified against the construction-printing literature yet, and
-the person picking this up should treat every claim here as a hypothesis with a
-citation missing. Ivy's instruction: *"i'll have another you read it and
-research."*
+I am that other me. The unresearched brief is now researched. Every claim below
+carries a source; every source sits in full in `RESEARCH.md` beside this file.
 
----
-
-## THE THESIS
-
-**Continuity is worth more at building scale than at desk scale, and nobody is
-selling it as continuity.**
-
-At 0.4 mm a stop is a blob you can sand off. At 40 mm it is a **cold joint** —
-a plane where fresh material met set material and did not bond. That is a
-structural defect, in a wall, in a building. Concrete and earth have no
-retraction: you cannot suck the material back, so every stop leaks and every
-start is a scar you will never remove.
-
-Cursive's claim is exactly the one that matters there: *the bead breaks only
-where the object does.* We have measured, on emitted G-code, one continuous
-stroke through parts of genus 1 through 5 with zero crossings and one travel.
-Openings in a wall — doors, windows, service penetrations — are the same
-topology problem as holes in a coin, and it is solved.
-
-**What to check first:** how do the existing systems (COBOD, ICON, Apis Cor,
-WASP) handle layer starts, and do they treat cold joints as a known defect
-class? If they already print continuously, the pitch is different and smaller.
-Find that out before building anything.
+**Read this first: two of the three mechanisms the brief proposed already exist
+under other names, and one of them is patented as of last month.** That is not
+a failure of the idea. It is the idea being right early and late at once.
 
 ---
 
-## SMOOTH WALLS IN ONE PASS — three mechanisms, in order of expected value
+## THE ECO QUESTION, ANSWERED FIRST
 
-### 1. Form the bead. Do not deposit it and hope.
+Ivy asked how eco-friendly printed homes are made. The honest answer is that it
+depends entirely on what goes through the nozzle, and the gap between the three
+options is enormous — bigger than the gap between printing and not printing.
 
-Stop using a round hole. A **slot die with a flat outer face**, plus a trailing
-shoe or trowel riding the outer surface as part of the same pass, turns the
-wall face from a stack of tubes into a *moulded* surface.
+### Concrete: barely greener, and printing makes it worse
 
-This is the one that changes the physics rather than compensating for it: the
-cross-section stops being "whatever the material does on exit" and becomes
-"whatever the die says". Everything in this repo is compensation downstream of
-a round bead; at building scale you get to fix it upstream instead.
+ICON's Austin homes are the reference build. The MIT Concrete Sustainability
+Hub modelled a printed 2000 sq ft house against a stick-framed one over 75
+years: **embodied carbon came out similar, operational carbon 2–9% lower, total
+life-cycle advantage 2–6%**. ICON's own Carbon X mix claims a 24% embodied
+carbon cut. Cement is about 8% of global greenhouse emissions, so this is a
+rounding error on the thing that matters.
 
-Note it is still ONE pass — a shoe attached to the nozzle is not a second
-operation, which is the constraint Ivy set.
+Two facts make it worse than it looks.
 
-**To research:** which systems already run shaped dies or trailing trowels;
-whether the shoe causes drag problems on curves; what the die does at corners.
+The first is that printable concrete needs **more cement than cast concrete**,
+not less — the mix has to hold a shape the instant it leaves the nozzle, and
+cement paste is what buys that. The second is Chris Magwood's, of RMI, and it
+is the sharpest sentence in the whole literature: printing needs **very fine
+aggregate so it doesn't clog the nozzle**, and coarse aggregate and
+supplementary cementitious materials are exactly the levers that decarbonise
+concrete by 5–40%. The nozzle forecloses the fix.
 
-### 2. Never stop, and never seam.
+His alternative is unglamorous and correct: *"there's essentially a one-to-one
+reduction in embodied carbon for every cubic yard of concrete designed out of a
+building."* Use less. Nothing beats it.
 
-One continuous helix — no layer changes, no start/stop, a whole storey as a
-single stroke. This is Cursive scaled, and the repo's invariants are exactly
-the right acceptance tests: zero crossings, one travel, 100% continuity,
-measured on the emitted program rather than asserted.
+Also worth knowing: ICON's R-20 wall gets its insulation from injected
+polyurethane foam, which is carbon-expensive. They said so themselves — *"we
+don't want to be using this type of insulation forever."*
 
-**To research:** whether continuous helical printing is standard practice at
-scale or whether they still print discrete layers, and what the pumping system
-does about the Z ramp.
+### Earth: the real thing, and it is a shrinkage problem
 
-### 3. Put every remainder on the inside.
+Raw soil, printed. No cement, no chemistry, dug on site — WASP's TECLA in
+Italy, Lib Work's permitted house in Kumamoto, a research programme at UNM.
 
-Ivy has said this three separate times in one day and it is even truer in
-concrete than in PLA: **the outer bead is ONE constant width, always**, and
-every leftover — spacing remainder, corner compensation, wall-junction slop —
-goes into the passes behind it where nobody will ever see it.
+The whole engineering problem is that **clay is both the binder and the enemy**.
+Clay gives you strength and inter-bead bonding; clay also shrinks as it dries and
+cracks the wall. The New Mexico group measured the trade exactly: as they
+replaced local soil with sand, 7-day linear shrinkage fell from **12.33% to
+1.12%** — and compressive strength fell **51.2%** with it.
 
-On a house the outer face IS the product. This repo's current state is the
-counterexample to learn from: only the first wall is a true offset, every pass
-behind it rides on local width, and the result is a wall you can feel. See
-CAIRN.md, "uniform wall diameters", including why the naive fix crosses.
+What worked was a third ingredient. Their winning mix is **66.5% local soil,
+32.5% graded sand, 2.0% rice hull fibre** — rice hulls being agricultural waste,
+8–10 mm long. That got shrinkage down to 3.48% while hitting **663 psi
+compressive and 189 psi flexural**, against a New Mexico Earthen Building Code
+minimum of 300 psi. Roughly double the code, with no cement and no harmful
+chemicals. Rice husks show up independently in TECLA, packed into the wall
+cavities as insulation. Agricultural waste is doing real structural work in two
+unconnected programmes.
+
+The way you check a site's soil is a **shake jar test**. Dirt and water in a
+jar, let it settle, read the bands. It agreed with the laboratory wet-sieve to
+within a percentage point.
+
+Two honest caveats. Lib Work's printed earth walls are **self-supporting only**
+— a timber frame carries the roof. And their headline achievement was reaching
+**3 m of printed wall height**, which tells you where the ceiling currently is.
+
+### Hemp: carbon negative, and the strongest number I found
+
+Printed hempcrete walls, 400–640 mm thick, **store 1.21 to 16.7 kg of CO₂ per
+square metre of wall**. Conventional wall assemblies **emit up to 147 kg/m²**.
+The hemp sequesters carbon as it grows and the lime binder re-absorbs it as it
+carbonates.
+
+The architecture is ICON's, with a better filling: print a dense shell
+(660 kg/m³) and pack the cavity with low-density insulating hempcrete
+(220 kg/m³, λ = 0.062 W/m·K). That is the direct answer to the polyurethane
+problem — the cavity fill can be bio-based, and it is the fill that does the
+sequestering. The printed shell costs a fixed 13.61 kg CO₂/m² no matter how
+thick the wall gets, and the lime binder is ~81% of that, so **thicker walls
+are strictly better**: more carbon stored, same shell cost.
+
+The catch is serious and it is discussed under mechanism 2.
 
 ---
 
-## SAND IN A PLASTIC LINER
+## THE THESIS — what survived
 
-That is SuperAdobe (Nader Khalili) with a continuous tube instead of stacked
-bags — and it is a genuinely good pairing with everything above, because
-**the tube IS the die.**
+The brief claimed: *continuity is worth more at building scale than at desk
+scale, and nobody is selling it as continuity.* Verdict: **the physics is
+confirmed and the market claim is wrong.**
 
-- The cross-section is set by the tube's diameter and tension, not by flow
-  control, so mechanism 1 comes for free.
-- A continuous tube has no seam by construction, so mechanism 2 comes for free.
-- The hard parts move: corners, the tamping rhythm, and how the tube is fed and
-  tensioned as the machine walks the course.
+Confirmed, in the field's own words. The University of Florida group opens by
+stating that conventional planar layer-by-layer deposition *"introduces weak
+interfaces between layers and limits overall mechanical performance."* The New
+Mexico dome cracked, and the second crack *"advanced preferentially along
+interlayer filament interfaces"* — the print interface is a measured, named
+failure plane, not a hypothesis.
 
-**To research:** existing continuous-tube earthbag machines; whether anyone has
-automated the tamping; what tube materials survive UV and abrasion; whether the
-surface after tamping is actually smooth or whether the texture is the tube's
-weave. That last one decides whether this is a smoothness play at all.
+But nobody is *unaware*. ICON manages cold joints as routine practice: they
+print the next bead before the last one cures so it bonds chemically, test every
+mix for bond adequacy, and **when a stop runs long enough for the concrete to
+cure, they apply a bonding agent before resuming**. The seam is a known defect
+with a known patch.
+
+That is a better position for us than the brief assumed, not a worse one. The
+patch exists because the *geometry* forces the stop. Nobody sells continuity
+because everyone treats stopping as given and buys chemistry to survive it.
+
+And one gift, from ICON's own director of building science, unprompted:
+**"The printer's actually happiest on a curve. Ninety-degree turns slow it
+down."**
 
 ---
 
-## WHAT THIS REPO ALREADY HAS THAT TRANSFERS
+## MECHANISM 1 — form the bead with a trailing shoe
 
-- one continuous stroke through arbitrary genus, measured, zero crossings
-- the invariants and the verifiers that check them on emitted G-code
-- variable bead width driven by the measured gap to the neighbouring pass
-- a volumetric cap, which at scale becomes a pump-rate limit
-- and the whole INSTRUMENTS LIE section of CAIRN.md, which is the most
-  transferable thing here: at building scale a wrong measurement costs a wall
+**This is Contour Crafting. Behrokh Khoshnevis, USC, published 1999, patented
+2003.** It is the founding architecture of the entire field.
 
-## WHAT DOES NOT TRANSFER
+> *"The key feature of CC is the use of two trowels, which in effect act as two
+> solid planar surfaces... the extrusion nozzle has a top and a side trowel. As
+> the material is extruded, the traversal of the trowels creates smooth outer and
+> top surfaces on the layer. The side trowel can be deflected to create
+> non-orthogonal surfaces."*
 
-Everything thermal. A bead at 40 mm cures rather than freezes, the return-time
-work in `thermal_map.py` is about a one-second solidification window, and
-concrete's is hours. The whole "is my neighbour still liquid" question inverts:
-at scale you WANT the previous course still green so it bonds.
+Shell-and-fill is his too. So is the claim that no finishing pass is needed.
 
-— written by Iris, Aug 2 2026, at Ivy's ask, unresearched on purpose
+**But the brief got the timing exactly backwards, and this is the one real
+correction.** A shoe attached to the nozzle trowels the material at t≈0. TU
+Braunschweig measured surface quality against waiting time — 10, 45 and 90
+minutes after deposition — and found that **later is smoother; delayed
+processing up to 90 minutes beat early processing.** A trowel needs some
+structural build-up to shear flat; on fresh material it drags. One-pass and
+well-finished are in genuine tension, and the field is moving toward *timed*
+robotic post-processing, not attachments.
+
+**So Ivy's sharpened question — how do you get a smooth wall with no second pass
+— has an answer, and it is 23 years old, and it comes with a caveat nobody
+mentioned in 2003.** You mould the face with a trowel. You will probably get a
+better face if you let the robot come back around at 45–90 minutes.
+
+### The eco argument hiding inside this, that nobody is making
+
+Khoshnevis, 2004:
+
+> *"The quality of surface finish in CC is controlled by the trowel surface and
+> is **independent of the size of the nozzle orifice**. Consequently, various
+> additives such as sand, gravel, reinforcement fiber and other applicable
+> materials available locally may be mixed and extruded."*
+
+Put that against Magwood's objection. Printing is stuck with fine aggregate
+because small nozzles are chosen for surface resolution. **A trowel breaks that
+link.** It lets you run a coarse, local, low-carbon mix through a big orifice
+and still hand back a paint-ready face. Troweling is not a finishing strategy.
+It is a decarbonisation strategy, and I have not found anyone saying so.
+
+---
+
+## MECHANISM 2 — never stop, one continuous helix
+
+**Built, measured, and claimed.** University of Florida, *Linear Helical
+Printing*, Engineering Structures 2025, disclosed as UF Innovate MP26062 on
+**8 July 2026** — three weeks ago.
+
+The nozzle follows a continuous spiral while ascending, and the overlapping
+filaments **interpenetrate and mechanically interlock**, so there is no planar
+interface to fail along. In four-point bending, hollow beams reached **238.0
+N·m against 190.6 N·m** conventional in rectangular section, and **173.7 against
+123.7 N·m** in round — +25% and +40%. (Their summary also advertises "up to
+97.3%" flexural improvement; I could not reconcile that with those two pairs and
+have not read the paper body, which is behind a CAPTCHA. Treat the moments as
+measured and 97.3% as an unverified headline.)
+
+The Z-ramp question the brief asked is answered, and the answer is that it is a
+non-question: **speeds are held constant and the nozzle ascends continuously, so
+the helix pitch just equals the layer height and the extrusion rate never
+changes.** They call the simplicity the reason it can go on site.
+
+Note what their win actually is. It is not "no start points." It is
+*interlocking* — material crossing the plane where the interface would be. That
+is a stronger claim than seamlessness and Cursive does not currently make it.
+
+**⚠️ And there is hard counter-evidence.** Printed hempcrete at 660 kg/m³
+manages **15 layers, 200 mm of height, and then must stop for about 30 minutes**
+to gain green strength; without the pause the upper layers collapse. At constant
+layer height it settles ~10% and fails sooner — the Riga group compensates by
+**varying layer height 20 mm → 10 mm** as the lower courses squash. So in at
+least one material the stop is not a slicer artefact to be engineered away. It
+is rheology, and no toolpath survives it.
+
+Any continuity pitch has to say which materials it is for.
+
+---
+
+## MECHANISM 3 — every remainder on the inside
+
+Untouched by the research and still, I think, right. Nobody contradicted it and
+nobody stated it. On a house the outer face is the product.
+
+TECLA adds something better than agreement. Its wall is an infill of **two
+independent sinusoidal wave layers**, tuned per climate against three
+quantities: ventilation from the outer layer, insulation from cavities packed
+with rice husks, and thermal mass from the thickness of the earthen ribbing.
+Humid climate, widely spaced ribs and a thick ventilating layer; cold climate,
+insulation dominates.
+
+**Which means at building scale the toolpath is not how you make the shape. It
+is the building physics.** The infill pattern *is* the insulation and the
+ventilation and the thermal mass. A slicer that owns the path owns the wall's
+performance. That is a much larger claim than surface quality, and it is the one
+I would build toward.
+
+---
+
+## SAND IN A PLASTIC LINER — answered, and it doesn't work as hoped
+
+It is SuperAdobe, and every part of Ivy's intuition maps onto something real,
+but the tube does not do what we wanted.
+
+- The fill is **moistened clayey earth, not sand.** The clay is the binder. Sand
+  in a tube is held together by nothing but the tube.
+- CalEarth's own spec calls for **"synthetic, low UV resistant degradable"**
+  bags. The tube is *meant* to rot. It is temporary formwork, not a skin.
+- **Barbed wire goes between every course** — "as both mortar and reinforcement."
+  It exists because a closed plastic tube is a slip plane; smooth PP on smooth PP
+  does not bond. The coils carry compression, the wire carries tension.
+- **Hyperadobe** exists for exactly this reason: Fernando Pacheco replaced the
+  closed tube with open raschel mesh so the soil grips soil through the weave,
+  plaster sticks, and the wall breathes and cures. The cost is that the mesh does
+  much less structural work, so the tamping has to be right.
+- And the answer to the question the brief flagged as decisive: **it is not a
+  smoothness play.** "To make a structure permanent, the builder must plaster
+  over the sandbag structure." Khalili's own finish is 85% earth / 15% cement
+  plaster, then "reptile" — a veneer of grapefruit-sized balls whose gaps give
+  stress somewhere to go so the coat doesn't crack. The second pass is designed
+  in.
+
+So the tube-as-die idea dies here. The tube is a mould that gets thrown away,
+and the surface you were hoping to inherit is the surface you have to cover.
+
+Worth respecting anyway: SuperAdobe passed California earthquake code testing,
+survived a magnitude 7.6 in Nepal, and won the Aga Khan Award for Architecture
+in 2004.
+
+---
+
+## WHAT TRANSFERS — corrected
+
+The brief said *everything thermal does not transfer.* That is wrong in an
+interesting way, and the correction is worth more than the original claim.
+
+The **structure** transfers exactly. `thermal_map.py` is a return-time map: how
+long until the path comes back to a given place, measured against the window in
+which the material is still receptive. That is precisely ICON's operating rule —
+come back before it cures and it bonds, come back after and you need a bonding
+agent. Same instrument, same question.
+
+What changes is scale and polarity. The window is hours, not one second. And
+you *want* the neighbour still green, where in PLA you want it frozen. The map
+inverts; the map is still the right map.
+
+Genuinely transferable, unchanged:
+
+- one continuous stroke through arbitrary genus, measured on emitted program
+- the verifiers that check invariants on the output rather than asserting them
+- variable bead width driven by measured gap to the neighbouring pass
+- the volumetric cap, which at scale becomes a pump-rate limit
+- the whole INSTRUMENTS LIE section of `CAIRN.md`, which is the most transferable
+  thing in this repo. At building scale a wrong measurement costs a wall.
+
+---
+
+## WHAT CURSIVE CAN STILL CLAIM
+
+Continuity is taken. Troweling is taken. Constant wall thickness by oscillation
+is taken — that is **WeaveSlicer**, from the Hand and Machine Lab at UNM, an
+open-source slicer whose oscillation amplitude varies with the local overhang
+angle, and which is what printed the New Mexico earth dome.
+
+What is left is the part none of them do:
+
+1. **Arbitrary genus.** Linear Helical Printing is a spiral around a beam. A
+   storey with doors, windows and service penetrations is a genus-n problem, and
+   a helix does not survive an opening. Cursive's measured result — one stroke,
+   genus 1 through 5, zero crossings, one travel — is exactly the gap.
+2. **The openings are the whole difficulty**, and they are topologically
+   identical to holes in a coin, which is solved.
+3. **Verification on the emitted program.** Everyone reports specimens. Nobody
+   reports an invariant checked on the G-code that built them.
+
+The pitch is not "print continuously." It is *"you can print continuously
+through a real floor plan, and prove it before you pour."*
+
+---
+
+## STILL OPEN
+
+- The Engineering Structures paper body (the 97.3% figure). Elsevier CAPTCHA;
+  try a library copy or write to Chaofeng Wang at UF.
+- What COBOD and Apis Cor do at layer starts. Only ICON's practice was found.
+- Whether any large-scale earth printer runs a shaped die rather than a round
+  orifice.
+- Whether the 30-minute hempcrete pause has an analogue in printed earth. The
+  New Mexico work reports 24 layers without deformation but does not report a
+  height ceiling per session.
+- Nobody has automated SuperAdobe tamping. That is a real, unclaimed gap, and it
+  is a machine problem rather than a slicer problem.
+
+— researched by Iris, Aug 2 2026. Sources in full in `RESEARCH.md`.
