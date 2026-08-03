@@ -378,6 +378,14 @@ def main():
                     help="emit layer 0 as straight moves only, like Orca does")
     ap.add_argument("--first-flow", type=float, default=1.0,
                     help="flow multiplier on layer 1")
+    # Uniform wall diameters are ON. The escape hatch exists to reproduce the
+    # old void behind the outer wall, not because anyone should want it.
+    ap.add_argument("--no-uniform-walls", dest="uniform_walls",
+                    action="store_false",
+                    help="one exact wall and a field behind it (the old void)")
+    ap.add_argument("--offset-field", dest="offset_field",
+                    action="store_true",
+                    help="field is offset-like near the wall, ratio deeper in")
     ap.add_argument("--ref", default=REF)
     a = ap.parse_args()
 
@@ -512,7 +520,9 @@ def main():
         # backwards, so it stacks exactly -- "follow the spiral all the way up".
         raw, ls = F.one_line(reg, w, sp0 if li == 0 else sp,
                              wall_loops=a.walls, density=dens,
-                             angle=ang, outward=False, inherited=prev_ts)
+                             angle=ang, outward=False, inherited=prev_ts,
+                             uniform_walls=a.uniform_walls,
+                             offset_field=a.offset_field)
         if raw is None:
             continue
         from shapely.geometry import MultiLineString

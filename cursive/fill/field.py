@@ -292,7 +292,7 @@ def one_line(region, w, spacing, pitch=0.08, angle=0.0,
              wall_loops=3, density=1.0, outward=False, blend=True,
              hop_after=1e9, inherited=None, offset_field=False,
              anchor_levels=True, wall_ease=0.0,
-             uniform_walls=False):
+             uniform_walls=True):
     """The whole layer as ONE curve, walls exact, via the field.
 
     The rings are already a clean nested family -- one contour per level, one
@@ -311,7 +311,7 @@ def one_line(region, w, spacing, pitch=0.08, angle=0.0,
 
     Returns (curve, stats).
     """
-    from shapely.geometry import LineString
+    from shapely.geometry import LineString, MultiLineString
     from .spiralize import resample_aligned, _perimeter
 
     # far enough in that the handover happens in buried infill, not on a
@@ -395,23 +395,64 @@ def one_line(region, w, spacing, pitch=0.08, angle=0.0,
     # on top of the wall, on every layer, which stacks into a ridge you can see
     # and feel. A half-bead guard let that through; a pass has to advance a
     # whole bead or it is extruding into ground that is already occupied.
-    # the field must clear the LAST exact wall, not the first
+    # THE GUARD MUST NAME THE WALL THAT IS ACTUALLY LAID LAST.
+    #
+    # This comment has said "the field must clear the LAST exact wall, not the
+    # first" since the walls became offsets, and the code underneath it said
+    # `ext[0]`. Both were right at the time: with one exact wall the first wall
+    # IS the last one. Turning on `uniform_walls` lays three, and the guard went
+    # on checking the outermost -- so a field ring was free to land in the gap
+    # between wall 2 and wall 3, where the sequence then had to walk backwards
+    # to reach it.
+    #
+    # That is the whole of the 12 crossings, and they were never about two
+    # notions of parallel shearing against each other. Measured on the coin at
+    # --gradual 3: layers 9 and 10 only, 6 each, worst overlap 3.185 mm -- far
+    # too deep to be a blend artefact, and confined to exactly the layers whose
+    # levels come from `sparse_levels`, which does not take the anchor and so
+    # picks depths that fall inside the wall stack.
+    #
+    # NAMING ONE WALL IS THE BUG. THE GUARD HAS TO CLEAR THE WHOLE STACK.
+    #
+    # First correction, and it was WRONG IN THE OTHER DIRECTION -- recorded
+    # because the failure is the instructive half. Swapping `ext[0]` for
+    # `ext[-1]` made it far worse: 12 crossings became 384, spread over every
+    # layer instead of two, worst overlap 7.7 mm. The reason is that this test
+    # is `distance(ring, prev) >= step`, which is a test for being FAR from one
+    # curve, not for being outside a band. Starting from the DEEPEST wall, a
+    # ring sitting in the gap between wall 1 and wall 2 is comfortably far from
+    # wall 3 and sails through. Measured on a sparse layer: the old guard kept
+    # 5 of 6 rings and the new one kept 6, and the extra one put a 1.116 mm step
+    # in a sequence that is otherwise 0.53 -- a ring dropped inside the wall
+    # stack, which the walk then has to double back for.
+    #
+    # So the real predicate is distance to the UNION of every wall actually
+    # laid. With one wall that is exactly the old behaviour, which is why the
+    # old code was right for as long as there was one.
     step = spacing * 0.70
-    prev = LineString(ext[0])
+    inner_ext = [e[0] for e, _h in wall_rings if e]
+    inner_hol = [h[0] for _e, h in wall_rings if h]
+    if uniform_walls and len(wall_rings) > 1:
+        laid = MultiLineString([np.asarray(r, float)
+                                for r in inner_ext + inner_hol])
+        prev = LineString(inner_ext[-1])
+    else:
+        laid = MultiLineString([np.asarray(r, float)
+                                for r in ext[:1] + (hol[:1] if hol else [])])
+        prev = LineString(ext[0])
     # ...and it must clear the LAST bore wall too, not the first. Checking only
     # the ring nearest the hole let field rings land on top of bore walls 2 and
     # 3, and blending across them crossed: 712 crossings the moment the walls
     # became exact offsets.
-    goal = LineString(hol[0]) if hol else None
     mid, mid_t = [], []
     for lv, r in zip([l for l, _x in rs], rings):
         if len(r) < 4:
             continue
         ls = LineString(r)
+        if laid.distance(ls) < step:
+            continue                      # inside the wall stack, or past it
         if prev.distance(ls) < step:
             continue                      # has not advanced past the last one
-        if goal is not None and goal.distance(ls) < step:
-            continue                      # already at, or past, the far wall
         mid.append(r)
         mid_t.append(lv)
         prev = ls
@@ -467,35 +508,54 @@ def one_line(region, w, spacing, pitch=0.08, angle=0.0,
     # the field starts past them with the ladder anchored -- so the spacing
     # remainder lands in the fill where nobody sees it.
     #
-    # THE KNOWN RISK, stated because it has bitten before: making every wall an
-    # exact offset once produced 826 crossings, since `buffer` is equidistant in
-    # Euclidean distance while a level set is equidistant in the field, and on
-    # an octagon those families diverge. What is different now is the anchored
-    # ladder -- the field no longer picks its own first depth.
+    # *** ON BY DEFAULT. IT WORKS, AND IT WAS NEVER THE THING I BLAMED. ***
     #
-    # *** MEASURED: THE CROSSINGS COME BACK. DEFAULT OFF. ***
+    # The history matters more than the result, because I was wrong twice in a
+    # way that would have buried her fix for good.
     #
-    #     one exact wall (today)          0 crossings
-    #     every wall exact, anchor +0.5   12 crossings, ALL over 0.25 mm
-    #     every wall exact, anchor +1.0   12 crossings   <- not the distance
+    #     826 crossings   every wall exact, before the anchored ladder
+    #      12 crossings   with the ladder -- layers 9 and 10 ONLY
+    #       0 crossings   with the guard below fixed
     #
-    # 826 down to 12 is the anchored ladder doing real work, and 12 real
-    # crossings is still not cursive. Pushing the field further out does not
-    # move the number at all, which says the crossings are not about clearance:
-    # they are the blend itself, shearing between two notions of parallel.
+    # From 826 to 12 I concluded that offsets and level sets are "parallel in
+    # different metrics" and that blending between them shears -- a real
+    # phenomenon, correctly describing the 826, and NOT what the 12 were. The
+    # tell was sitting in the output the whole time: 12 crossings confined to
+    # two layers, with a worst overlap of 3.185 mm. A blend shearing against a
+    # neighbouring pass grazes it by a fraction of a bead. Three millimetres is
+    # a stroke walking somewhere else entirely. A defect that appears on two
+    # layers out of eighteen is not a property of the geometry; it is a
+    # property of those two layers, which are the ones whose levels come from
+    # `sparse_levels`.
     #
-    # SO THIS IS A TWO-PART FIX AND BOTH HALVES HAVE TO LAND TOGETHER. Uniform
-    # wall diameters need the FIELD to be offset-like near the wall, so there is
-    # only one notion of parallel to blend within -- and that needs
-    # `levels_for_spacing` changed to match, with near-wall levels at
-    # t = k*spacing/Wref blending into (k+0.5)/n deeper in. The offset-like
-    # field alone was tried this morning and measured WORSE precisely because
-    # the levels were not matched. Neither half works without the other; that
-    # is why both have failed separately today.
+    # The cause was the monotone guard naming ONE wall while three were laid.
+    # See the comment on `laid` below. Nothing about the field had to change.
+    #
+    # THE SECOND WRONG THING, and the reason this sat unused for a day: from
+    # those 12 I wrote down that this was a two-part fix and that neither half
+    # worked without the other -- uniform walls needing an offset-like field,
+    # and that needing `levels_for_spacing` rewritten to match. That is a
+    # tidy story built on one misread number, and it made a one-line bug look
+    # like a research project. Measured now, `offset_field` contributes nothing
+    # here: 0.6% of the layer uncovered with it and 0.6% without.
+    #
+    # WHAT IT IS ACTUALLY WORTH, measured on the coin, solid layers:
+    #
+    #                       uncovered   worst shortfall   filament
+    #     one exact wall         9.4%        +1.238 mm     1496.6 mm
+    #     every wall exact       0.2%        +0.049 mm     1683.9 mm
+    #
+    # In the outer 2.7 mm -- the wall region, the part she looks at -- 58-70%
+    # of it was uncovered and is now 0-2.2%. That is not a texture problem. The
+    # outer wall was a single bead standing over a 1.2 mm void, on every solid
+    # layer, because the anchored ladder starts the field 1.5 spacings past
+    # where the LAST wall would be and only one wall was ever laid. It was
+    # proud and wavy because there was nothing underneath it.
+    #
+    # Ivy said "remainders go in infill not walls" three times in one day and
+    # was right every time.
     if uniform_walls and len(wall_rings) > 1:
-        ext_all = [e[0] for e, _h in wall_rings if e]
-        hol_all = [h[0] for _e, h in wall_rings if h]
-        seq = ext_all + mid + list(reversed(hol_all))
+        seq = inner_ext + mid + list(reversed(inner_hol))
     else:
         seq = ext[:1] + mid + (hol[:1] if hol else [])
     seq = [r for r in seq if len(r) >= 4]
