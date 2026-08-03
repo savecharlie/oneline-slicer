@@ -333,6 +333,15 @@ longer segments and far higher arc coverage on the first layer (45% of layer 0's
 length is G2/G3 today; the other 55% is short chords, and those are what kill
 it). Then re-simulate the velocity and only then touch flow.
 
+## Cursive at building scale
+
+`CONSTRUCTION.md` — Ivy's idea, Aug 2 2026: continuity is worth MORE at building
+scale than at desk scale, because a stop there is a cold joint rather than a
+blob. Written as a brief to be researched, not an answer; nothing in it is
+checked against the construction-printing literature yet. Includes the
+sand-in-a-continuous-plastic-tube variant (SuperAdobe, where the tube is the
+die) and the three one-pass smoothness mechanisms.
+
 ## Open problems
 
 **Wavy walls, one side only.** Measured: the outer wall deviates 0.001–0.003 mm
