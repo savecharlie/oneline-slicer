@@ -481,6 +481,10 @@ def main():
                     help="flow multiplier on layer 1")
     # Uniform wall diameters are ON. The escape hatch exists to reproduce the
     # old void behind the outer wall, not because anyone should want it.
+    ap.add_argument("--no-volume-balance", dest="volume_balance",
+                    action="store_false",
+                    help="let solid layers run 2-4%% over, as they did before "
+                         "Aug 2 2026")
     ap.add_argument("--alt-outward", dest="alt_outward", action="store_true",
                     help="alternate layers spiral bore-outward instead of "
                          "walking the same curve backwards — no direction "
@@ -790,6 +794,81 @@ def main():
         ws = np.array([w if ("wall" in roles[min(k, len(roles) - 1)].lower()
                              and surf[min(k, len(surf) - 1)])
                        else ws[k] for k in range(len(ws))], float)
+        # A SOLID LAYER EXTRUDES WHAT THE LAYER HOLDS. NOT A PERCENT MORE.
+        #
+        # Ivy, once the bottom came right: *"maybe we need to take what we
+        # learned from the bottom layer and apply it to every layer..."*
+        #
+        # What the bottom layer taught is one sentence -- we were putting in
+        # more plastic than the space could hold. On glass that had nowhere to
+        # go but up, and it read as fish scale. On every layer above, the
+        # surplus has somewhere to go: SIDEWAYS, into the walls. Z is commanded
+        # absolutely, so a layer that carries 1.5% too much plastic cannot get
+        # taller; it gets wider. That is the proud wall, and it is why it
+        # survived every check -- nothing here ever weighed a layer.
+        #
+        # `layer_volume.py` weighs it, with no bead model at all: sum of E times
+        # the filament cross-section, against the layer polygon's area times the
+        # layer height. Measured on the coin she printed at 19:00:
+        #
+        #     layer  0   -12.5%     <- correct, and NOT a target to copy
+        #     layer  1    +2.5%
+        #     layer  2    +1.6%
+        #     layer 14    +0.8%
+        #     layer 15    +1.6%
+        #     layer 16    +1.2%
+        #     layer 17    +1.5%
+        #
+        # Layer 0 belongs under, because on glass a bead cannot nest into its
+        # neighbours and needs spacing equal to its full width. Everywhere above
+        # it welds downward and genuinely does nest, so 1.00 is the right ratio
+        # and +1.5% is real surplus. It comes from `advance_widths`: emitted
+        # median width 0.608 against a 0.600 nominal, because it widens freely
+        # where the gap is large but floors at 0.45*w where the gap is small, so
+        # the clipping is asymmetric and nets positive on every layer. (Not the
+        # slew limiter -- suspected, measured, 0.4449 vs 0.4468 with it off.)
+        #
+        # So balance the books, and take it out of the FILL. Ivy's own rule,
+        # said three times today about geometry and now true of volume:
+        # remainders go in infill not walls. The walls keep their width exactly;
+        # the fill absorbs the whole correction. No tuned constant -- the target
+        # is the polygon.
+        #
+        # WHAT THE TARGET IS, SETTLED BY MEASUREMENT AND NOT BY ARGUMENT. The
+        # balance works in the slicer's own mm^3, before `machine.s["flow"]`
+        # (0.98 here) is applied -- so the EMITTED file measures about -2%, and
+        # the obvious worry is that this is now 2% under rather than balanced.
+        # It is not, and the way to know is to run the same instrument over
+        # Orca's own reference slice:
+        #
+        #     Orca reference     median -2.5%
+        #     cursive, before    +2.5% to +3.9%
+        #     cursive, after            -2.0%
+        #
+        # Orca commands geometrically exact volume and lets the flow ratio
+        # scale it, which is the right separation: the slicer owes correct
+        # geometry, and the flow ratio is Ivy's machine calibration sitting on
+        # top of it. Before this, cursive put down five to six percentage
+        # points more plastic per solid layer than Orca does, on every layer,
+        # and there was nowhere for it to go but out into the walls.
+        if a.volume_balance and is_solid and li > 0 and len(ws):
+            segl = np.linalg.norm(np.diff(c, axis=0), axis=1)[:len(ws)]
+            k_area = layer * (1.0 - math.pi / 4.0)      # A = h*(w-h) + pi h^2/4
+            area = layer * (ws - layer) + math.pi * layer * layer / 4.0
+            iswall = np.array([("wall" in roles[min(i, len(roles) - 1)].lower())
+                               for i in range(len(ws))])
+            vw = float((area * segl)[iswall].sum())
+            vf = float((area * segl)[~iswall].sum())
+            want = reg.area * layer
+            if vf > 1e-9 and want > vw:
+                kf = (want - vw) / vf
+                # Do not let the books be balanced by starving the fill into
+                # holes: the same 0.45*w floor the widths already respect.
+                newa = np.clip(area * kf, layer * (w * 0.45 - layer)
+                               + math.pi * layer * layer / 4.0, None)
+                ws = np.where(iswall, ws, newa / layer + k_area)
+                st["vol_scaled"] = st.get("vol_scaled", 0) + 1
+                st["vol_k"] = kf
         # THE LAP AND THE WALL SHARE A LABEL, SO ROLE CANNOT SEPARATE THEM.
         #
         # Tried Aug 2 2026 and it BROKE THE VISIBLE SURFACE. The stroke laps
