@@ -291,7 +291,8 @@ def rings_at(t, ts, origin, pitch):
 def one_line(region, w, spacing, pitch=0.08, angle=0.0,
              wall_loops=3, density=1.0, outward=False, blend=True,
              hop_after=1e9, inherited=None, offset_field=False,
-             anchor_levels=True, wall_ease=0.0):
+             anchor_levels=True, wall_ease=0.0,
+             uniform_walls=False):
     """The whole layer as ONE curve, walls exact, via the field.
 
     The rings are already a clean nested family -- one contour per level, one
@@ -320,7 +321,8 @@ def one_line(region, w, spacing, pitch=0.08, angle=0.0,
         offset_depth=(spacing * (max(wall_loops, 1) + 2)) if offset_field else 0.0)
     # one bead-spacing past the exact wall that is actually laid at w/2
     n, ts = levels_for_spacing(d_out, d_in, inside, spacing,
-                               anchor=(w * 0.5 + 1.5 * spacing) if anchor_levels else None)
+                               anchor=(w * 0.5 + (max(wall_loops, 1) + 0.5) * spacing)
+                               if anchor_levels else None)
     if density < 1.0:
         n, ts = sparse_levels(d_out, d_in, inside, spacing, wall_loops, density)
     rs = rings_at(t, ts, origin, pit)
@@ -449,7 +451,53 @@ def one_line(region, w, spacing, pitch=0.08, angle=0.0,
     # offset-like near the wall -- level sets of d_wall rather than of the
     # ratio, transitioning to the ratio deeper in -- so there is no seam between
     # two different notions of parallel. That is the next piece of work.
-    seq = ext[:1] + mid + (hol[:1] if hol else [])
+    # EVERY WALL LOOP AT A UNIFORM DIAMETER, REMAINDER INTO THE INFILL.
+    #
+    # Ivy, off the third coin: *"can we make wall loop dia be uniform? Not
+    # change the width at all and make the infill take it."* Her own line from
+    # months back, again: *"Remainders go in infill not walls."*
+    #
+    # Until now only ONE wall was a true polygon offset (`ext[:1]`); every pass
+    # behind it was a field level set, and `t` is a RATIO, so its physical depth
+    # rides on local width -- wall 2 wandering 0.112 mm, wall 3 0.155 mm. That
+    # is the wavy, and it is on the surface she looks at.
+    #
+    # This puts every wall loop on an exact `buffer` offset at a fixed depth, so
+    # the wall stack is parallel by construction and one width throughout, and
+    # the field starts past them with the ladder anchored -- so the spacing
+    # remainder lands in the fill where nobody sees it.
+    #
+    # THE KNOWN RISK, stated because it has bitten before: making every wall an
+    # exact offset once produced 826 crossings, since `buffer` is equidistant in
+    # Euclidean distance while a level set is equidistant in the field, and on
+    # an octagon those families diverge. What is different now is the anchored
+    # ladder -- the field no longer picks its own first depth.
+    #
+    # *** MEASURED: THE CROSSINGS COME BACK. DEFAULT OFF. ***
+    #
+    #     one exact wall (today)          0 crossings
+    #     every wall exact, anchor +0.5   12 crossings, ALL over 0.25 mm
+    #     every wall exact, anchor +1.0   12 crossings   <- not the distance
+    #
+    # 826 down to 12 is the anchored ladder doing real work, and 12 real
+    # crossings is still not cursive. Pushing the field further out does not
+    # move the number at all, which says the crossings are not about clearance:
+    # they are the blend itself, shearing between two notions of parallel.
+    #
+    # SO THIS IS A TWO-PART FIX AND BOTH HALVES HAVE TO LAND TOGETHER. Uniform
+    # wall diameters need the FIELD to be offset-like near the wall, so there is
+    # only one notion of parallel to blend within -- and that needs
+    # `levels_for_spacing` changed to match, with near-wall levels at
+    # t = k*spacing/Wref blending into (k+0.5)/n deeper in. The offset-like
+    # field alone was tried this morning and measured WORSE precisely because
+    # the levels were not matched. Neither half works without the other; that
+    # is why both have failed separately today.
+    if uniform_walls and len(wall_rings) > 1:
+        ext_all = [e[0] for e, _h in wall_rings if e]
+        hol_all = [h[0] for _e, h in wall_rings if h]
+        seq = ext_all + mid + list(reversed(hol_all))
+    else:
+        seq = ext[:1] + mid + (hol[:1] if hol else [])
     seq = [r for r in seq if len(r) >= 4]
     if len(seq) < 2:
         return None, {}
