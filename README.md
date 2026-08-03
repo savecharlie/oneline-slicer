@@ -30,28 +30,49 @@ per-layer seam means nothing stacks into a scar down the side of the print.
 
 A normal slicer prints a layer as dozens or hundreds of separate loops, hopping
 between them. Each hop is a stop, a retraction, a travel and a restart — and
-every restart is a place a blob can form. On the part that prompted this,
-OrcaSlicer produced **1,808 isolated sub-2 mm extrusions** and **660 metres** of
-non-printing motion. They showed up on the print as dots that globbed.
+every restart is a place a blob can form. On the part that prompted this — a
+134 × 116 × 21.6 mm maze disc, 77 layers — OrcaSlicer produced **61,696
+isolated sub-2 mm extrusions** and **132 metres** of non-printing motion. They
+showed up on the print as dots that globbed.
 
-Same part, same printer, same profile, through `cursive`:
+Same STL, same printer, same layer height and line width, through `cursive`:
 
-| | OrcaSlicer | oneline |
+| | OrcaSlicer 2.4.0 | cursive |
 |---|---|---|
-| separate extrusion runs | 22,392 | **4** |
-| median run length | 11.8 mm | **13.6 m** |
-| non-printing travel | 660,300 mm | **92 mm** |
-| isolated blobs (<2 mm) | 1,808 | **0** |
-| motion time | 3.23 h | 3.08 h |
+| separate extrusion runs | 75,882 | **86** |
+| median run length | 0.3 mm | **8.0 m** |
+| longest single run | 2.2 m | **19.1 m** |
+| non-printing travel | 132,214 mm | **1,134 mm** |
+| isolated blobs (<2 mm) | 61,696 | **0** |
+| retractions | 7,382 | **9** |
 
-Four runs for a 77-layer part. The nozzle draws 13.6 metres of continuous
-plastic, climbing through the layers, and lifts four times in three hours.
+Eighty-six runs for a 77-layer part — roughly one per layer, and the longest is
+19 metres of plastic laid without the nozzle ever stopping.
+
+**How to reproduce this table, because the last version of it was wrong.**
+Both files are sliced from `trilat_disc_end_791.stl` at 0.28 mm layers and
+0.6 mm lines on a Bambu A1 0.4 profile; the OrcaSlicer column is 3 walls and
+15% adaptive cubic, which is what a person would actually print. Counted with
+[`examples/compare_runs.py`](examples/compare_runs.py) — one parser, one
+definition of a run, whole print, both files. Earlier numbers here (22,392 vs 4,
+660 m of travel) came from comparing a **two-layer** Orca file sliced with
+`wall_loops = 111` against the full cursive part, and every figure in the old
+table was wrong in one direction or the other. Ours were too flattering *and*
+Orca's were too kind.
+
+**One difference this table does not show, and it matters.** Cursive lays
+**52.5 m of filament to OrcaSlicer's 38.7 m** — 36% more plastic, because a
+contour spiral that fills the layer is denser than 15% sparse infill. These are
+not the same object. Against the densest Orca config we have (111 walls, 20%
+infill, 873 m of extruded path against cursive's 782 m), the count goes
+**84,905 → 86**. Take whichever comparison you find fairer; the ratio survives
+both.
 
 **It also all but eliminates stringing, and that is the more general claim.**
 Stringing happens *during travel* — molten plastic oozes while the nozzle
 crosses air. Retraction exists to fight it, and people spend hours tuning
 retraction distance and speed to manage the symptom. There is nothing here to
-tune: 660 m of travel became 92 mm and 22,392 retractions became 4, so the
+tune: 132 m of travel became 1.1 m and 7,382 retractions became 9, so the
 opportunity to string is gone rather than suppressed. No retractions also means
 no filament grinding at the extruder gear and no repeated pull-back of melt into
 the heatbreak, which is where heat creep and clogs come from.

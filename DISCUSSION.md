@@ -72,13 +72,28 @@ other. The information needed — which regions are adjacent, what lies beneath,
 where a connector would cross air — is present at generation time and largely
 gone by the time G-code exists.
 
-> **TO VERIFY BEFORE POSTING.** I have a note that post-processing bottomed out
-> at ~11,000 runs against 4 for the generated order, but the two figures may not
-> be on the same footing (whole print vs one layer), and the reference file on
-> disk is our own output rather than a normal OrcaSlicer slice. This is the
-> load-bearing argument for "in the slicer, not after it", so it needs a clean
-> like-for-like measurement before it goes in a public post. Do not publish this
-> paragraph until that exists.
+**Measured Aug 2 2026, and the suspicion was right.** The old reference file was
+`orca_truncated.gcode` — a **two-layer** slice carrying `wall_loops = 111` in
+its config — compared against the full 77-layer cursive part. Not the same
+footing, not a configuration anyone prints.
+
+Re-sliced properly: the same STL through OrcaSlicer 2.4.0 at 3 walls / 15%
+adaptive cubic / 0.28 mm / 0.6 mm lines, full part, counted with
+`examples/compare_runs.py` against the cursive file with the same parser:
+
+| | OrcaSlicer | cursive |
+|---|---|---|
+| separate extrusion runs | 75,882 | 86 |
+| non-printing travel | 132,214 mm | 1,134 mm |
+| retractions | 7,382 | 9 |
+
+The argument stands and is stronger than the version that was written down —
+but note that the *published* numbers were wrong in both directions, ours
+included (the README claimed 4 runs and 92 mm of travel; the real file has 86
+and 1,134). Caveat that has to travel with the table: cursive lays 36% more
+filament than the 15%-infill slice, so the two are not printing the same
+density. Against a 20%-infill / 111-wall Orca slice, closer in extruded length,
+the count is 84,905 → 86.
 
 That is the argument for this being a mode inside the slicer rather than a
 plugin on the end of it.
