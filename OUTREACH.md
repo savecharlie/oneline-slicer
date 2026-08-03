@@ -95,6 +95,15 @@ solves.
 > settings come along for free. On a 77-layer test part it is 86 extrusion runs
 > and 1.1 m of travel against OrcaSlicer's 75,882 and 132 m.
 >
+> To be clear about which half I think is useful to you: **the routing, not the
+> beading.** Cursive also does variable-width beading, and I do not think that
+> part transfers — on an auger the width is flow ÷ (speed × layer height) and
+> flow answers late, which is presumably why WeaveSlicer varies thickness by
+> moving the nozzle instead of by pushing harder. The two seem orthogonal:
+> WeaveSlicer decides the *shape* of the path that gets the wall thickness
+> right, cursive decides the *order* those paths are traversed in and where the
+> bead is allowed to break. Constant width throughout, weave untouched.
+>
 > The part I'd most want your eyes on isn't the router, though — it's the
 > measurement. Every paper in this area, mine included until last week, reports
 > the *method*. We now measure the *emitted program*: separate runs, travel,
