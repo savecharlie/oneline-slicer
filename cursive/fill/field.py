@@ -292,7 +292,7 @@ def one_line(region, w, spacing, pitch=0.08, angle=0.0,
              wall_loops=3, density=1.0, outward=False, blend=True,
              hop_after=1e9, inherited=None, offset_field=False,
              anchor_levels=True, wall_ease=0.0,
-             uniform_walls=True):
+             uniform_walls=True, fermat=False):
     """The whole layer as ONE curve, walls exact, via the field.
 
     The rings are already a clean nested family -- one contour per level, one
@@ -562,6 +562,128 @@ def one_line(region, w, spacing, pitch=0.08, angle=0.0,
     if len(seq) < 2:
         return None, {}
 
+    # FERMAT: GO IN ON EVERY OTHER RING, TURN ROUND IN THE FILL, COME BACK OUT.
+    #
+    # Ivy: *"what geometry would allow us to do sparse infill and turn around in
+    # it so we can alternate inside outside starting points without reversing
+    # direction on the wall..."* -- and then the sharper half: *"you have to
+    # force the fermat spirals to support each other and then grow towards each
+    # other as the infill ends in z."*
+    #
+    # The published answer to the first question is Connected Fermat Spirals
+    # (Zhao et al., SIGGRAPH 2016), whose abstract states her requirement
+    # almost verbatim: *"it is always possible to start and end a Fermat spiral
+    # fill at approximately the same location on the OUTER BOUNDARY of the
+    # filled region."* Unlike Peano or Hilbert curves it is made of long,
+    # low-curvature paths, which is this project's whole thesis.
+    #
+    # WHAT IT FIXES, and it is the bug she found on the printed part. Walking
+    # alternate layers bore-outward killed the 140 degree reversals on the wall
+    # but broke the sparse fill, and she read it off the plastic before any
+    # instrument did: *"the infill spiral layer alternately flips or something.
+    # you can't do that. it's not self supporting that way."* She is right and
+    # the mechanism is exact -- inward and outward layers put their RINGS at the
+    # same radii, but the DRIFT between rings runs the other way round, so at a
+    # 3.6 mm sparse pitch the drift of one layer crosses radii where the layer
+    # below has nothing. Backtracking used to hide this by walking the identical
+    # curve; reversing the level order does not.
+    #
+    # Fermat removes the need to alternate AT ALL. Both ends land on the outer
+    # boundary, so every layer can be identical -- same direction, same
+    # structure, drift stacking exactly on drift, which is her older rule
+    # ("follow the spiral all the way up. Don't reverse, backtrack") satisfied
+    # without a reversal anywhere. The only turn-round is the U-turn, and it is
+    # buried in the fill where nothing looks at it.
+    #
+    # The traversal is just a reordering of a family we already have -- the
+    # field's level sets are already nested and one bead apart:
+    #
+    #     now       0 -> 1 -> 2 -> 3 -> 4 -> 5 -> bore    ends at the bore
+    #     Fermat    0 -> 2 -> 4 -> bore -> 5 -> 3 -> 1    ends beside the wall
+    #
+    # Cost, stated up front: consecutive rings are now TWO spacings apart, so
+    # each revolution drifts about 1.07 mm instead of 0.54. `hop_after` is
+    # 1e9 -- the ring-and-jog branch is already dead and everything spirals --
+    # so this does not flip solid layers onto rings plus a spoke; it only
+    # doubles the drift. The layer ends one spacing inside the outer wall
+    # rather than on it, so the join to the next layer is about half a bead.
+    # AND THE RETURN LEG WINDS THE OTHER WAY. THAT IS WHAT A U-TURN IS.
+    #
+    # First attempt reordered the rings and left the winding alone -- 480
+    # crossings, and the geometry says they were unavoidable. `resample_aligned`
+    # forces every ring counterclockwise, so both legs advance with the angle.
+    # Write the radius at angle theta with rings a spacing `s` apart:
+    #
+    #     inward  (0 -> 2)   r = r0 - 2s * theta/2pi     starts OUTSIDE
+    #     outward (3 -> 1)   r = r3 + 2s * theta/2pi     starts INSIDE
+    #
+    # One starts outside the other and ends inside it, so they must cross, once
+    # per revolution, for every pair. No clearance fixes that; it is a sign
+    # error in the parametrisation.
+    #
+    # A real Fermat spiral has the return leg at exactly one spacing inside the
+    # outgoing leg AT THE SAME ANGLE -- threading the gap the 2s pitch left --
+    # which forces `r = r1 - 2s * theta/2pi`, decreasing with theta while being
+    # walked outward. That is a curve wound the other way. So reverse the point
+    # order of the return rings, and the two legs are one spacing apart
+    # everywhere and cannot meet.
+    #
+    # Which means a Fermat fill DOES reverse direction -- once, at the U-turn,
+    # in the middle of the infill. That is not a compromise, it is precisely
+    # what Ivy asked for: *"turn around IN it."* The reversal she banned is the
+    # one on the exposed wall, and this moves it to the one place in the layer
+    # where nothing looks at it and a moment of dwell does no harm.
+    # AND IT HAS TO HAPPEN AFTER RESAMPLING. `resample_aligned` FORCES the
+    # winding counterclockwise, so reversing the point order of `seq` here is
+    # silently undone -- measured, byte-identical output and the same 480
+    # crossings. The flags are carried to the R list below instead.
+    # THE WALLS ARE NOT PART OF THE FERMAT, AND THAT IS THE WHOLE DIFFERENCE.
+    #
+    # Splitting the WHOLE sequence by parity put the U-turn on the innermost
+    # bore ring -- the last element of `seq` -- so the winding changed on an
+    # exposed surface, which is the one thing Ivy ruled out. Fermat applies to
+    # the FILL; the wall stacks stay in order at both ends, as surfaces laid
+    # consecutively.
+    #
+    #     outer walls, in order            CCW, the surface
+    #     even fill rings, inward          CCW
+    #     bore walls, in order             CCW, the surface
+    #     odd fill rings, outward          CW   <- the winding changes HERE
+    #
+    # For an annulus that is as good as it gets, and the reason is topology
+    # rather than tuning: a single stroke cannot start on the outer boundary,
+    # end on the outer boundary, and visit BOTH wall stacks without reversing
+    # somewhere. Putting the reversal at the first fill ring after the bore
+    # means both walls are traversed cleanly in one direction and the turn
+    # happens in the infill, one spacing off the surface. Which is where she
+    # asked for it.
+    # *** MEASURED, AND IT IS WORSE. NOT THE ANSWER. ***
+    #
+    #     whole-sequence parity      74 crossings, 1 travel, join 0.07 mm
+    #     walls held out of it      102 crossings, 3 travels, join 13.09 mm
+    #
+    # The break is where the return leg starts. `tail` runs OUTERMOST bore wall
+    # to innermost, so after it the nozzle sits at the innermost bore ring --
+    # and the first return fill ring is adjacent to the OUTERMOST bore wall,
+    # three spacings back out past everything just laid. The walk has to cross
+    # the whole bore stack to get there, and the layer no longer ends anywhere
+    # near where the next one starts.
+    #
+    # Kept as a stone rather than deleted, because the REASON it fails is the
+    # useful part and it is topological, not a bug: for an annulus a single
+    # stroke cannot start on the outer boundary, end on the outer boundary, and
+    # visit both wall stacks without reversing somewhere -- and wherever the
+    # reversal goes, the innermost thing in the layer is the bore, which is a
+    # surface. Zhao et al. do not hit this because connected Fermat spirals
+    # DECOMPOSE a region with holes into simply-connected sub-regions first,
+    # and fill each with its own spiral. That decomposition is the missing
+    # piece, not a better ordering of the rings we already have.
+    rev = [False] * len(seq)
+    if fermat and len(seq) >= 4:
+        n_in = len(seq[0::2])
+        seq = seq[0::2] + seq[1::2][::-1]
+        rev = [False] * n_in + [True] * (len(seq) - n_in)
+
     # SPIRAL OUTWARD WITHOUT TURNING ROUND.
     #
     # Ivy, looking at the seams on the printed part: *"the look like they're
@@ -578,7 +700,7 @@ def one_line(region, w, spacing, pitch=0.08, angle=0.0,
     # winding is forced in `resample_aligned`), so the nozzle keeps circling
     # the same way and merely drifts outward. No stop, no turn, no ooze.
     if outward:
-        seq = seq[::-1]
+        seq, rev = seq[::-1], rev[::-1]
 
     c = region.centroid
     centre = np.asarray([c.x, c.y], float)
@@ -590,7 +712,8 @@ def one_line(region, w, spacing, pitch=0.08, angle=0.0,
     # present in the RAW curve before any simplification.
     N = int(np.clip(int(max(_perimeter(r) for r in seq) / 0.25), 256, 4000))
     R = [resample_aligned(r, N, centre, angle) for r in seq]
-    R = [r for r in R if r is not None]
+    # the Fermat return leg winds the other way; see the note above `rev`
+    R = [(r[::-1] if rv else r) for r, rv in zip(R, rev) if r is not None]
     if len(R) < 2:
         return None, {}
 
@@ -611,6 +734,30 @@ def one_line(region, w, spacing, pitch=0.08, angle=0.0,
         # part, which is the diagonal seam she has been looking at. Rings plus
         # a spoke is not a spiral, and she said so: "it SHOULD just spiral".
         gap = float(np.min(np.linalg.norm(a - b, axis=1)))
+        # THE U-TURN IS NOT A BLEND. IT IS A U-TURN.
+        #
+        # The one place the inward leg meets the return leg is the one place
+        # where `a` and `b` are wound OPPOSITELY. `resample_aligned` starts
+        # both at the same angle, so a[i] sits at phi + 2*pi*i/N while b[i]
+        # sits at phi - 2*pi*i/N -- the interpolation `(1-u)*a[i] + u*b[i]`
+        # therefore joins points on opposite SIDES of the part and sweeps the
+        # blend straight across the middle. Measured before this: 3 crossings
+        # per sparse layer and 5 per solid one, on all 18 layers, worst overlap
+        # 1.4 mm -- one bad transition cutting through every ring it passes.
+        #
+        # Blending is the wrong tool by nature here, not by tuning. The two
+        # rings are one spacing apart, so the honest move is to close the
+        # inward leg and step across: walk `a` to its end, jog inward, and
+        # start `b` from there. That is the physical U-turn, and it is the
+        # single reversal a Fermat fill is allowed -- in the middle of the
+        # infill, which is where Ivy asked for it.
+        # MEASURED, AND IT WAS WORSE. Forcing the hop branch here took 74
+        # crossings to about 180, because arriving from a blend means the
+        # curve is already sitting ON `a` without having traced it, so
+        # `out.append(np.vstack([a, a[:1]]))` walks the whole ring a second
+        # time -- the exact double-trace this file already records as costing
+        # 316 crossings once before. The blend is left in place and the
+        # ORDERING is what changed instead; see the `rev` construction above.
         if blend and gap <= spacing * hop_after:
             # KEEP THE DRIFT OFF THE EXACT WALLS. Ivy, off the best coin we
             # have printed: *"the bore wall stands proud a little... and i

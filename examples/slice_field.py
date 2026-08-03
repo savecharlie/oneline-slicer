@@ -481,6 +481,10 @@ def main():
                     help="flow multiplier on layer 1")
     # Uniform wall diameters are ON. The escape hatch exists to reproduce the
     # old void behind the outer wall, not because anyone should want it.
+    ap.add_argument("--fermat", action="store_true",
+                    help="Fermat traversal: in on every other ring, U-turn in "
+                         "the fill, back out between them. Both ends on the "
+                         "outer boundary, so layers need not alternate.")
     ap.add_argument("--z-ramp", dest="z_ramp", type=float, default=0.0,
                     help="spread the layer's Z rise over this many mm of path "
                          "(0 = climb it inside one move, a 35 degree ascent)")
@@ -696,7 +700,8 @@ def main():
                              outward=(a.alt_outward and flip),
                              inherited=prev_ts,
                              uniform_walls=a.uniform_walls,
-                             offset_field=a.offset_field)
+                             offset_field=a.offset_field,
+                             fermat=a.fermat)
         if raw is None:
             continue
         from shapely.geometry import MultiLineString
