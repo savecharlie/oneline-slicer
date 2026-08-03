@@ -144,9 +144,20 @@ sculptural pieces. Not for: functional parts with overhangs and infill.
 
 The algorithm is Zhao et al. 2016, cited above. **TRAvel Slicer** (UIST 2024,
 Hand-and-Machine) is a research implementation of continuous extrusion toolpaths
-for Rhino/Grasshopper. What seems to be missing is any of this in a slicer people
-actually print with — Orca, Cura and Prusa do not ship it. That gap is why this
-exists.
+for Rhino/Grasshopper. **AtomSlicer** (Cocco et al., SIGGRAPH 2026) reaches
+continuity from the other side, by curving the slicing field, on 3- and 5-axis
+machines. Continuity is routine on industrial robot arms — Adaxis, Ai Build,
+CSIRO's Continuous3D, ORNL's Slicer 2 — and ORNL holds a granted US patent on
+one way of getting it (11,630,439; it works by editing the model to insert gaps,
+which is not what happens here).
+
+What is still missing is any of this in a slicer people actually print with.
+Orca, Cura and Prusa do not ship it: the OrcaSlicer request for continuous print
+paths was opened in March 2025 and is still unanswered, and the advice given
+there is to use vase mode. That gap is why this exists.
+
+The full survey, with sources and the honest caveats, is in
+[LANDSCAPE.md](LANDSCAPE.md).
 
 ## Licence
 
