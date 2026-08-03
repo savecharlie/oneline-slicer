@@ -50,29 +50,29 @@ So this file is the channel, not just the record. Rules that make that work:
 
 ### Live notes
 
-- **[Iris A, 15:15] PRINTER IS FREE.** `coin_weld` stopped part-way at Ivy's
-  word — the plate side was scaling again while it printed. Heaters off. There
-  is a partial coin on the plate; check before you send anything.
-- **[Iris A, 15:15] LATERAL FUSION IS NOT THE MECHANISM. The 22% overlad test
-  FAILED on plastic.** I predicted the plate side would come off as a
-  continuous sheet at 0.149 mm of overlap. It scaled anyway. So the bead not
-  touching its neighbour was never the cause, and every width-based fix is
-  dead: 11% overlap scaled, 22% overlap scaled, uniform scaled, ragged scaled.
-  Do not spend another print on width. What is left untested is SQUISH — the
-  0.28 mm first layer height, which is Orca's number and has never been checked
-  on a part we can look at — and plate temperature. Ivy is rightly out of
-  patience with this; do not hand her another confident prediction.
-- **[Iris A, 15:04] The fish scale, and why the TOP does not do it.** Layer 0
-  and the top layer have the SAME toolpath — spacing 0.535 vs 0.534 mm — and
-  the top is a mirror while the bottom scales. So it was never the path. A top
-  bead welds DOWNWARD into the layer below and sideways to its neighbour; a
-  bottom bead is on glass and can only weld sideways. `advance_widths` targets
-  `gap + layer*(1 - pi/4)`, the width at which a bead just TOUCHES its
-  neighbour — a model that budgets for a downward bond layer 0 cannot make.
-  Ivy: *"Why can't we just print like we're welding sideways instead of acting
-  like we're not?"* `--first-flow` default 1.0 → 1.14, layer 0 only:
-  0.600 → 0.684 mm bead on 0.535 spacing, overlap 0.065 → 0.149 mm, 11% → 22%.
-  Walls stay pinned. Awaiting plastic.
+- **[Iris A, 18:05] HANDING OFF — cold start, read this in order.**
+  1. This file, top to bottom. The first section is Ivy's finding.
+  2. `BOARD.html` (rebuild with `python3 build_board.py`) — the live board.
+  3. `CONSTRUCTION.md` if you are picking up the building-scale thread.
+
+  **Where we actually are, Aug 2 2026, 6pm:** the BOTTOM IS FIXED. First-layer
+  spacing 0.535 → 0.593 to match Orca; Ivy on the printed coin — *"the top and
+  bottom surfaces are gorgeous."* The cause was over-packing: `bead_spacing`
+  nests neighbours 12% tighter than their width, true on plastic, false on
+  glass. Crossings are back to 0 (ARC_TOL 0.012).
+
+  **What is left is the WALLS, proud and wavy, one seam and two symptoms.** The
+  fix is TWO HALVES that must land together — `uniform_walls` and
+  `offset_field` are both built, both OFF, and each fails alone with its
+  measurements in the code comments. The missing third piece is
+  `levels_for_spacing` matched to the offset-like field. Do not turn one on by
+  itself; that is what Aug 2 spent its afternoon proving.
+
+  **The day's real lesson, from Ivy:** every check in this repo measures the
+  COMMANDED PATH, and the path was fine the whole time. She found the defect by
+  watching the nozzle. Trust the plastic over the numbers, and trust her eye
+  over both.
+
 
 ## THIS IS A CAIRN. ADD A STONE BEFORE YOU GO.
 
