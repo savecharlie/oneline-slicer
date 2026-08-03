@@ -193,6 +193,30 @@ def surface_run(curve, walls, w):
     wall-adjacent points at each end of the curve, and every other point near a
     wall arrived there later, on top of something. Taken from both ends because
     alternating layers reverse the stroke.
+
+    What it is worth, coin layer 15, and what it costs:
+
+        outer band h_eff median   0.545 -> 0.378 mm   (+95% over -> +35%)
+        filament                  1683.9 -> 1650.8 mm
+        visible wall bead         0.600 mm, unchanged, both ends
+
+    **THE RUN IS TOO LONG AT THE BORE, AND THE REASON GENERALISES.** The
+    protected run is 62 mm against a 33.3 mm bore contour -- nearly two
+    revolutions, where the outer end protects 162 mm against 127.2 mm, about
+    1.3. The tolerance is a fixed distance (`w*0.25`) while the drift per
+    revolution is a fixed distance too, so the FRACTION of a turn spent inside
+    it goes up as the ring gets shorter. On a small enough hole the run would
+    swallow the entire lap and this would do nothing at all. The honest version
+    ends the run at one revolution of the contour it is hugging, measured in arc
+    length, rather than at a distance threshold.
+
+    It still tapers a real part of the bore lap today -- 15% of the beads
+    between r 4.8 and 6.4 mm drop below 0.5 mm, against 0% before -- so this is
+    an incomplete fix, not an absent one. My first reading said the bore was
+    untouched; that came from sampling r < 5.3 mm, which is almost entirely the
+    pinned ring itself. Picking a band that excludes the effect is the same
+    mistake as picking a window that includes too much, twice over on this one
+    change.
     """
     from shapely.geometry import Point
 
