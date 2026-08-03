@@ -154,6 +154,62 @@ def feature_accel(name):
             "Skirt": ACCEL["skirt"]}.get(name, ACCEL["wall"])
 
 
+def surface_run(curve, walls, w):
+    """Which points are the wall you SEE, as opposed to a pass lying on it.
+
+    Ivy, tracing it with her finger before any instrument found it: *"you do it
+    with ends of lines where they meet too. it's why the bore and walls get
+    proud."* And: *"you're using the center of the end point and then starting
+    another bead right there. that's NOT CURSIVE."*
+
+    The stroke walks the outer wall as a COMPLETE closed ring, and then the
+    first blended revolution starts from that same ring and only reaches the
+    next pass a whole turn later. So for that turn it lays a second bead on
+    ground it has just covered, with the spacing opening from zero to one bead.
+    Averaged over the revolution that is half spacing at full width -- twice the
+    plastic the space can hold. The bore has the mirror image, because the final
+    ring is walked complete after the last blend has already arrived on it.
+
+    Measured with `sim_surface.py` on layer 15, simulated height against a
+    0.280 mm layer:
+
+        outer 19.5-21.3 mm    h_eff median 0.546 mm    87% proud
+        bore   3.6- 5.3 mm    h_eff median 0.607 mm    97% proud
+        the fill between            0.284-0.288 mm     40-68%
+
+    That is the proud wall, and it is a whole revolution wide at each end.
+
+    `advance_widths` already computes the right answer for it -- it measures the
+    real gap to the neighbouring pass and tapers to the 0.45*w floor where the
+    ground is taken. The pinning line downstream throws that answer away,
+    because a lapped point is tagged "Outer wall" exactly like the wall itself.
+    A note left in this file earlier today said so: *separating them needs
+    something other than the label -- which REVOLUTION of the spiral a point
+    belongs to, or its arc-length position between wall passes. Not attempted.*
+
+    This is that. Position along the stroke separates them exactly, with no
+    tolerance to tune, because the stroke genuinely BEGINS on the outer wall and
+    genuinely ENDS on the bore wall: the true surface is the maximal RUN of
+    wall-adjacent points at each end of the curve, and every other point near a
+    wall arrived there later, on top of something. Taken from both ends because
+    alternating layers reverse the stroke.
+    """
+    from shapely.geometry import Point
+
+    d = np.array([walls.distance(Point(*p)) for p in curve])
+    near = d < w * 0.25
+    keep = np.zeros(len(curve), bool)
+    i = 0
+    while i < len(near) and near[i]:
+        keep[i] = True
+        i += 1
+    j = len(near) - 1
+    while j >= 0 and near[j]:
+        keep[j] = True
+        j -= 1
+    return keep
+
+
 def _wall_rings(reg, w):
     """The exact wall contours -- the surfaces `trim` must never cut."""
     off = reg.buffer(-w * 0.5, join_style=2, mitre_limit=4.0)
@@ -380,6 +436,8 @@ def main():
                     help="flow multiplier on layer 1")
     # Uniform wall diameters are ON. The escape hatch exists to reproduce the
     # old void behind the outer wall, not because anyone should want it.
+    ap.add_argument("--no-taper-lap", dest="taper_lap", action="store_false",
+                    help="pin every wall-tagged bead to full width, laps too")
     ap.add_argument("--no-uniform-walls", dest="uniform_walls",
                     action="store_false",
                     help="one exact wall and a field behind it (the old void)")
@@ -615,7 +673,13 @@ def main():
         # are morphing octagon into circle, so the distance to the next pass in
         # varies most.
         roles = classify(c, walls_ls, w, sp, a.walls, is_solid, is_top)
-        ws = np.array([w if "wall" in roles[min(k, len(roles) - 1)].lower()
+        # ...but pin only where the stroke IS the surface, not where it has
+        # drifted back on top of it. `surface_run` separates those by position
+        # along the stroke; see its docstring for why the label cannot.
+        surf = surface_run(c, walls_ls, w) if a.taper_lap \
+            else np.ones(len(c), bool)
+        ws = np.array([w if ("wall" in roles[min(k, len(roles) - 1)].lower()
+                             and surf[min(k, len(surf) - 1)])
                        else ws[k] for k in range(len(ws))], float)
         # THE LAP AND THE WALL SHARE A LABEL, SO ROLE CANNOT SEPARATE THEM.
         #
