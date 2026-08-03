@@ -161,6 +161,21 @@ thing. Specifically it has:
 Good for: supportless, all-perimeter, low-overhang parts — fidget toys, mazes,
 sculptural pieces. Not for: functional parts with overhangs and infill.
 
+## Try it in one command
+
+    pip install .
+    cursive examples/mushroom.stl -r examples/reference_A1_0.28.gcode -o mushroom.gcode
+
+`-r` is a G-code file your own printer has already printed — Cursive lifts its
+start/end blocks, speeds and flow verbatim so the output is safe on your
+machine. A Bambu A1 reference at 0.28 mm is shipped so the line above works on a
+fresh clone; **replace it with one of yours before printing.**
+
+That slice produces 82 layers in **82 runs, 392 mm of travel and 0 sub-2 mm
+extrusions**. Check any G-code, ours or a normal slicer's, with:
+
+    python3 examples/compare_runs.py mine mushroom.gcode theirs some_orca_slice.gcode
+
 ## Prior art
 
 The algorithm is Zhao et al. 2016, cited above. **TRAvel Slicer** (UIST 2024,

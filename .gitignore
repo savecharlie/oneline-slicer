@@ -4,3 +4,4 @@ __pycache__/
 build/
 dist/
 *.gcode
+!examples/reference_A1_0.28.gcode
