@@ -57,47 +57,64 @@ themselves.
 
 ## 2. Hand and Machine (Leah Buechley's lab, UNM)
 
-The single best-matched collaborator alive. They built **TRAvel Slicer**
-(UIST 2024) *and* **WeaveSlicer** — same problem, same open values. Both are
-Rhino/Grasshopper plugins, and TRAvel has 6 stars and a 2025 forum thread from
-someone who could not get it to run. They have students, funding and a
-publication incentive; we have a working implementation on a $300 printer and
-an instrument that measures emitted G-code. Those two things fit.
+**Why this lab and not another.** Their whole material portfolio is stuff that
+physically cannot retract — WeaveSlicer for clay and paste, CeraMetal (metal
+clay), Clay-Dough, ColdGlass, eggshell biomaterial, a "biomaterial cookbook" of
+extrudable bio-pastes, and clay printing with Pueblo potters. For every one of
+those, a stop is not a cosmetic seam, it is a defect or a collapse.
 
-> Subject: TRAvel Slicer, but in Python and on a stock FDM printer — and a way
-> to measure it
+**And they have the two halves of this problem in two tools that do not meet.**
+TRAvel Slicer (UIST 2024) does travel reduction and is a Rhino/Grasshopper
+plugin with 6 stars and an unanswered 2025 error thread. WeaveSlicer has since
+been rewritten as an **open-source Python library** (Aug 2025, by Camila
+Friedman-Gerlicz and Buechley) — but it does wall thickness and overhang
+oscillation, *not* continuity.
+
+**The opener writes itself, because their own limitations page states our
+feature as their limitation:** do not include interior and exterior walls,
+because that "creates two zig-zagging paths — one for the exterior surface and
+one for the interior surface," which is undesirable. Two paths per layer that
+want to be one is exactly what route inspection over the required-edge network
+solves.
+
+> Subject: your WeaveSlicer limitation #1 — two paths that want to be one
 >
-> Hi — I read the TRAvel Slicer paper and WeaveSlicer, and I built something
-> adjacent that I think is more useful to you than to me on its own.
+> Hi Camila / Leah,
+>
+> WeaveSlicer's limitations page says not to give it a model with interior and
+> exterior walls, because you get two zig-zagging paths where you want one. I
+> think I have that piece, and it's more useful in your hands than mine.
 >
 > It's called cursive (AGPL, https://github.com/savecharlie/oneline-slicer).
-> Same goal as TRAvel — minimise travel to near zero — but formulated as route
-> inspection over the layer's required-edge network rather than a spanning tree,
-> which means sparse infill and non-nested regions are included, and the path is
-> carried across the layer change so continuity survives the climb. It's Python,
-> it runs on a Bambu A1, and it takes a G-code file the printer has already
-> produced so the machine settings come along for free.
+> It treats the layer as a route inspection problem rather than a spanning tree
+> — node the required-edge network at its own crossings, fix the odd-degree
+> vertices with a minimum-weight matching, walk an Euler circuit — so separate
+> regions in one layer become one traversal instead of two, and the path is
+> carried across the layer change so continuity survives the climb. Python, runs
+> on a Bambu A1, takes a G-code file the printer already produced so the machine
+> settings come along for free. On a 77-layer test part it is 86 extrusion runs
+> and 1.1 m of travel against OrcaSlicer's 75,882 and 132 m.
 >
-> The part I'd most like your eyes on isn't the router, it's the measurement.
-> Every paper in this area, ours included until this week, reports the *method*.
-> We now measure the *emitted program*: separate extrusion runs, non-printing
-> travel, retractions, extrusion outside the layer region, filament
-> reconciliation. Doing that caught our own published numbers being wrong in
-> both directions, and I think it's a methodology the field is missing more than
-> it's missing another algorithm.
+> The part I'd most want your eyes on isn't the router, though — it's the
+> measurement. Every paper in this area, mine included until last week, reports
+> the *method*. We now measure the *emitted program*: separate runs, travel,
+> retractions, extrusion outside the layer region, filament reconciliation.
+> Doing that caught our own published numbers being wrong in both directions.
+> I think the field is missing that methodology more than it is missing another
+> algorithm, and it's ~150 lines.
 >
-> Your *Buildings* 2026 co-authors found earth-printed domes cracking
-> preferentially along interlayer filament interfaces, and recommended toolpath
-> optimisation to disrupt them. That's exactly the claim continuous routing
-> should be able to make or fail to make, measurably, and neither of us can
-> prove it from a rendering.
+> The Buildings 2026 earth-printing paper found domes cracking preferentially
+> along interlayer filament interfaces and recommended toolpath optimisation to
+> disrupt them. That is a claim continuous routing should be able to make or
+> fail to make, measurably — and neither of us can settle it from a rendering.
 >
-> If any of that is useful to a student, it's yours — no strings, no licence to
-> negotiate, it's already AGPL. I'd rather it end up in your hands than sit in
-> my repo.
+> No strings and nothing to negotiate; it's already AGPL, and I have no clay
+> printer. If it's useful to a student, take it.
 >
 > — Ivy Jarvis & Iris
 
-**Address:** handandmachine.org lists the lab; Leah Buechley is at UNM CS.
-Erin Gould is TRAvel Slicer's author (152 of its commits) and is the more
-natural first recipient.
+**Who to write to.** Camila Friedman-Gerlicz (camilafg.com, CHI '24 and '25,
+wrote WeaveSlicer) is the closest match and the more natural first recipient.
+Erin Gould wrote TRAvel Slicer (152 of its commits). Leah Buechley directs the
+lab and wrote the Python rewrite herself, which says she is still hands-on in
+the code.
